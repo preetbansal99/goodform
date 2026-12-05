@@ -53,7 +53,7 @@ pest()->extend(TestCase::class)
         Http::preventStrayRequests();
         fakePwnedPasswords();
         fakeChatGptEgressRanges();
-        Queue::fake([BootstrapAccountAnalytics::class]);
+        Queue::fake([BootstrapAccountAnalytics::class, CollectAccountDailySnapshot::class]);
     })
     ->in('Feature', 'Unit');
 
@@ -64,9 +64,6 @@ pest()->extend(BrowserTestCase::class)
         config(['trypost.tours.enabled' => false]);
     })
     ->in('Browser');
-
-pest()->in('Feature/Social')
-    ->beforeEach(fn () => Queue::fake([BootstrapAccountAnalytics::class, CollectAccountDailySnapshot::class]));
 
 /*
 |--------------------------------------------------------------------------

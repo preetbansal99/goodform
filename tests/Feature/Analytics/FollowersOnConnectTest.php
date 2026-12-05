@@ -11,11 +11,11 @@ use App\Models\AnalyticsAccountDailySnapshot;
 use App\Models\SocialAccount;
 use App\Models\User;
 use App\Models\Workspace;
-use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
 
 beforeEach(function () {
-    Bus::fake([BootstrapAccountAnalytics::class]);
+    Queue::fake([BootstrapAccountAnalytics::class]);
     Http::fake([
         config('trypost.platforms.instagram.graph_api').'/*' => Http::response(['followers_count' => 3566]),
         config('trypost.platforms.mastodon.default_instance').'/api/v1/accounts/*' => Http::response(['followers_count' => 42]),
