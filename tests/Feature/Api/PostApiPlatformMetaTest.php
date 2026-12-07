@@ -98,11 +98,8 @@ it('youtube description checks effective API metadata before scheduling or publi
 
     if ($allowed) {
         $response->assertOk();
-        expect($post->fresh()->status->value)->toBe($status);
-
-        if ($status === PostStatus::Publishing->value) {
-            Queue::assertPushed(PublishPost::class);
-        }
+        expect($post->fresh()->status->value)->toBe(PostStatus::PendingApproval->value);
+        Queue::assertNotPushed(PublishPost::class);
     } else {
         $response->assertUnprocessable();
         expect(array_keys($response->json('errors')))->toBe(['meta.description']);
@@ -218,6 +215,7 @@ it('publishes a LinkedIn document post that has a PDF', function () {
             'type' => 'document', 'mime_type' => 'application/pdf', 'original_filename' => 'deck.pdf',
         ]],
     ]);
+    approveRevision($post);
 
     $this->withHeaders($this->headers)
         ->putJson(route('api.posts.update', $post), [
@@ -333,6 +331,7 @@ it('accepts scheduling a LinkedIn post with a GIF', function (Platform $platform
             'type' => 'image', 'mime_type' => 'image/gif', 'original_filename' => 'loop.gif', 'size' => 2 * 1024 * 1024,
         ]],
     ]);
+    approveRevision($post);
 
     $this->withHeaders($this->headers)
         ->putJson(route('api.posts.update', $post), [
@@ -381,6 +380,7 @@ it('publishes a valid LinkedIn document without resubmitting content_type', func
             'type' => 'document', 'mime_type' => 'application/pdf', 'original_filename' => 'deck.pdf',
         ]],
     ]);
+    approveRevision($post);
 
     $this->withHeaders($this->headers)
         ->putJson(route('api.posts.update', $post), [
@@ -526,7 +526,18 @@ it('publishes a Discord post when the channel is set', function () {
         ])
         ->assertOk();
 
-    expect($post->fresh()->meta['channel_id'])->toBe('444555666');
+    expect($post->fresh()->meta['channel_id'])->toBe('444555666')
+        ->and($post->fresh()->status)->toBe(PostStatus::PendingApproval);
+    Queue::assertNotPushed(PublishPost::class);
+
+    approveRevision($post->fresh());
+
+    $this->withHeaders($this->headers)
+        ->putJson(route('api.posts.update', $post), [
+            'status' => PostStatus::Publishing->value,
+        ])
+        ->assertOk();
+
     Queue::assertPushed(PublishPost::class);
 });
 
@@ -657,7 +668,7 @@ it('accepts changing an independent Instagram reel to a feed image during schedu
         ])
         ->assertOk();
 
-    expect($post->fresh()->status)->toBe(PostStatus::Scheduled)
+    expect($post->fresh()->status)->toBe(PostStatus::PendingApproval)
         ->and($post->fresh()->content_type)->toBe(ContentType::InstagramFeed);
 });
 
@@ -1151,6 +1162,7 @@ it('schedules a stored instagram story with more than five hashtags', function (
             'mime_type' => 'video/mp4', 'original_filename' => 'story.mp4',
         ]],
     ]);
+    approveRevision($post);
 
     $this->withHeaders($this->headers)->putJson(route('api.posts.update', $post), [
         'status' => PostStatus::Scheduled->value,
@@ -1407,6 +1419,7 @@ it('ignores instagram reel-only meta on a feed post', function (Platform $platfo
         ]],
         'meta' => $meta,
     ]);
+    approveRevision($post);
 
     $this->withHeaders($this->headers)
         ->putJson(route('api.posts.update', $post), [
@@ -1589,7 +1602,7 @@ it('schedules a complete x poll', function () {
         'meta' => ['poll' => ['options' => ['Yes', 'No'], 'duration_minutes' => 1440]],
     ])->assertCreated();
 
-    expect(Post::where('social_account_id', $x->id)->sole()->status)->toBe(PostStatus::Scheduled);
+    expect(Post::where('social_account_id', $x->id)->sole()->status)->toBe(PostStatus::PendingApproval);
 });
 
 it('does not store a poll on an x post', function () {
@@ -1728,7 +1741,7 @@ it('keeps a scheduled x poll scheduled with its choices when only its length cha
     ])->assertOk();
 
     expect($post->fresh())
-        ->status->toBe(PostStatus::Scheduled)
+        ->status->toBe(PostStatus::PendingApproval)
         ->content_type->toBe(ContentType::XPoll)
         ->meta->toEqual(['poll' => ['options' => ['Tabs', 'Spaces'], 'duration_minutes' => 60]]);
 });

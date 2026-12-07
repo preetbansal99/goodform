@@ -127,6 +127,7 @@ return [
         'statuses' => [
             'pending' => 'Sırada',
             'processing' => 'İşleniyor',
+            'pending_approval' => 'Onay bekliyor',
             'published' => 'Kopyalandı',
             'drafted' => 'Taslak',
             'skipped' => 'Atlandı',

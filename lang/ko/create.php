@@ -81,6 +81,7 @@ return [
             'stale_idea_order' => '페이지를 불러온 후 아이디어가 변경되었습니다. 새로고침한 후 다시 시도하세요.',
             'move_failed' => '아이디어를 이동할 수 없습니다. 새로고침 후 다시 시도하세요.',
             'generate_failed' => '아이디어를 생성하지 못했습니다. 다시 시도하세요.',
+            'chatgpt_connect' => '아이디어를 생성하려면 Brain Studio에서 ChatGPT를 연결하세요.',
         ],
     ],
     'templates' => [

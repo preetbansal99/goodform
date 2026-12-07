@@ -104,7 +104,7 @@ test('youtube description checks effective MCP metadata on schedule and publish'
 
     if ($allowed) {
         $response->assertOk();
-        expect($post->fresh()->status)->toBe(PostStatus::Scheduled);
+        expect($post->fresh()->status)->toBe(PostStatus::PendingApproval);
     } else {
         $response->assertHasErrors([__('posts.form.youtube.description_max')]);
         expect($post->fresh()->status)->toBe(PostStatus::Draft);
@@ -317,6 +317,7 @@ test('publish post succeeds for a LinkedIn document that has a PDF', function ()
             'type' => 'document', 'mime_type' => 'application/pdf', 'original_filename' => 'deck.pdf',
         ]],
     ]);
+    approveRevision($post);
 
     $response = TryPostServer::actingAs($this->user)
         ->tool(PublishPostTool::class, ['post_id' => $post->id]);
@@ -355,6 +356,7 @@ test('publish post accepts a Bluesky post whose stored video is a MOV', function
             ['id' => 'vid-1', 'path' => 'medias/clip.mov', 'url' => 'https://example.com/clip.mov', 'type' => 'video', 'mime_type' => 'video/quicktime', 'original_filename' => 'clip.mov'],
         ],
     ]);
+    approveRevision($post);
 
     $response = TryPostServer::actingAs($this->user)
         ->tool(PublishPostTool::class, [
@@ -393,6 +395,7 @@ test('publish post succeeds for a Discord platform with a channel', function () 
         'content' => 'Ready for Discord',
         'meta' => ['channel_id' => '444555666'],
     ]);
+    approveRevision($post);
 
     $response = TryPostServer::actingAs($this->user)
         ->tool(PublishPostTool::class, ['post_id' => $post->id]);
@@ -940,6 +943,7 @@ test('publish post accepts a stored threads ghost post whose text carries a link
         'content' => 'Read https://example.com/article',
         'status' => PostStatus::Draft,
     ]);
+    approveRevision($post);
     Queue::fake();
 
     TryPostServer::actingAs($this->user)->tool(PublishPostTool::class, ['post_id' => $post->id])

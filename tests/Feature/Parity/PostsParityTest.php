@@ -116,7 +116,7 @@ test('a scheduled post created through the api and through the mcp batch tool is
 
     expect($posts)->toHaveCount(2)
         ->and(postsParitySnapshot($posts[0]))->toEqual(postsParitySnapshot($posts[1]))
-        ->and($posts[0]->status)->toBe(Status::Scheduled);
+        ->and($posts[0]->status)->toBe(Status::PendingApproval);
 });
 
 test('updating the content of a draft through the api and through mcp gives the same result', function () {
@@ -353,8 +353,8 @@ test('the shared post rules validate without a request or an authenticated user'
 
 test('publishing now through the api update and the mcp update tool gives the same result', function () {
     Queue::fake();
-    $apiPost = Post::factory()->forAccount($this->account)->draft()->create(['user_id' => $this->user->id, 'content' => 'Now']);
-    $mcpPost = Post::factory()->forAccount($this->account)->draft()->create(['user_id' => $this->user->id, 'content' => 'Now']);
+    $apiPost = Post::factory()->forAccount($this->account)->draft()->approved()->create(['user_id' => $this->user->id, 'content' => 'Now']);
+    $mcpPost = Post::factory()->forAccount($this->account)->draft()->approved()->create(['user_id' => $this->user->id, 'content' => 'Now']);
 
     $this->withHeaders(parityApi($this->token))->putJson(route('api.posts.update', $apiPost), ['status' => 'publishing'])->assertOk();
 

@@ -1196,6 +1196,13 @@ return [
             'request' => 'Demander l’approbation',
             'request_hint' => 'Envoie cette publication en validation.',
             'approved' => 'Approuvée',
+            'publishing_details' => 'Détails de publication',
+            'yes' => 'Oui',
+            'no' => 'Non',
+            'first_comment' => 'Premier commentaire',
+            'thread_replies' => 'Réponses du fil',
+            'alt_text' => 'Texte alternatif',
+            'user_tags' => 'Personnes identifiées',
             'checks' => [
                 'evidence' => 'J’ai vérifié les faits et les affirmations.',
                 'voice' => 'Le message convient au public et au ton attendu.',

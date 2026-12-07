@@ -81,6 +81,7 @@ return [
             'stale_idea_order' => 'De ideeën zijn gewijzigd sinds je de pagina laadde. Vernieuw en probeer het opnieuw.',
             'move_failed' => 'Dit idee kon niet worden verplaatst. Vernieuw en probeer het opnieuw.',
             'generate_failed' => 'Ideeën genereren is mislukt. Probeer het opnieuw.',
+            'chatgpt_connect' => 'Koppel ChatGPT in Brain Studio om ideeën te genereren.',
         ],
     ],
     'templates' => [

@@ -90,7 +90,7 @@ test('scheduling an x poll that sends only part of its poll keeps the rest on th
 
     $surface === 'mcp' ? $response->assertOk() : $response->assertSessionHasNoErrors();
     expect($post->fresh())
-        ->status->toBe(Status::Scheduled)
+        ->status->toBe(Status::PendingApproval)
         ->and($post->fresh()->meta['poll'])->toEqual($expected);
 })->with(['web', 'api', 'mcp'])->with([
     'length only' => [['duration_minutes' => 60], ['options' => ['Yes', 'No', 'Maybe'], 'duration_minutes' => 60]],
@@ -221,13 +221,18 @@ test('a thread reply poll with media is refused even as a draft on the web, api 
 test('a thread with polls on the post and on its replies is scheduled on the web, api and mcp', function (string $surface) {
     $post = pollParityPost(ContentType::XPoll, meta: ['poll' => ['options' => ['Yes', 'No'], 'duration_minutes' => 60]]);
 
-    $response = pollParityUpdate($surface, $post, [
-        'status' => Status::Scheduled->value,
-        'scheduled_at' => now()->addDay()->toIso8601String(),
+    $setup = pollParityUpdate($surface, $post, [
         'meta' => ['poll' => ['options' => ['Yes', 'No'], 'duration_minutes' => 60], 'thread_replies' => [
             ['text' => 'And on Fridays?', 'poll' => ['options' => ['Tabs', 'Spaces'], 'duration_minutes' => 120]],
             ['text' => 'Thanks for voting!'],
         ]],
+    ]);
+    $surface === 'mcp' ? $setup->assertOk() : $setup->assertSessionHasNoErrors();
+    $post = approveRevision($post->fresh());
+
+    $response = pollParityUpdate($surface, $post, [
+        'status' => Status::Scheduled->value,
+        'scheduled_at' => now()->addDay()->toIso8601String(),
     ]);
 
     $surface === 'mcp' ? $response->assertOk() : $response->assertSessionHasNoErrors();
@@ -302,7 +307,7 @@ test('a poll question over 280 characters is refused on a long post account on t
     $passed = pollParityUpdate($surface, $post, $schedule);
 
     $surface === 'mcp' ? $passed->assertOk() : $passed->assertSessionHasNoErrors();
-    expect($post->fresh()->status)->toBe(Status::Scheduled);
+    expect($post->fresh()->status)->toBe(Status::PendingApproval);
 })->with(['web', 'api', 'mcp']);
 
 test('an api update that sends only the text measures it against the stored poll type', function () {
@@ -333,7 +338,7 @@ test('a thread reply poll question over 280 characters is refused on a long post
     $passed = pollParityUpdate($surface, $post, $schedule(['text' => $question]));
 
     $surface === 'mcp' ? $passed->assertOk() : $passed->assertSessionHasNoErrors();
-    expect($post->fresh()->status)->toBe(Status::Scheduled);
+    expect($post->fresh()->status)->toBe(Status::PendingApproval);
 })->with(['web', 'api', 'mcp']);
 
 test('a choice is measured as x counts it, an emoji like a penguin counting two, on the web, api and mcp', function (string $surface) {

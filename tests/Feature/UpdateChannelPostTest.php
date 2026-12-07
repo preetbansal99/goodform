@@ -42,11 +42,19 @@ test('editing one Instagram post changes its type, media and caption without cha
     ], $user);
 
     expect($posts[0]->fresh()->content)->toBe('Legenda do Reel')
-        ->and($posts[0]->fresh()->status)->toBe(PostStatus::Scheduled)
+        ->and($posts[0]->fresh()->status)->toBe(PostStatus::PendingApproval)
         ->and($posts[0]->fresh()->content_type)->toBe(ContentType::InstagramReel)
         ->and($posts[0]->fresh()->social_account_id)->toBe($accounts[0]->id)
         ->and($posts[1]->fresh()->content)->toBe('Texto inicial')
         ->and($posts[1]->fresh()->content_type)->toBe(ContentType::InstagramFeed);
+
+    approveRevision($posts[0]->fresh());
+    UpdatePost::execute($workspace, $posts[0]->fresh(), [
+        'status' => PostStatus::Scheduled->value,
+        'scheduled_at' => now()->addDay()->toIso8601String(),
+    ], $user);
+
+    expect($posts[0]->fresh()->status)->toBe(PostStatus::Scheduled);
 });
 
 test('an incompatible type and media leaves the edited post unchanged', function () {

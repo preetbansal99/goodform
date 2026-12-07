@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Actions\Post\CreatePosts;
+use App\Actions\Post\UpdatePost;
 use App\Enums\Post\CreatedVia;
 use App\Enums\Post\Status as PostStatus;
 use App\Enums\PostPlatform\ContentType;
@@ -71,7 +72,8 @@ test('scheduled posts copy the shared schedule and labels to each independent ro
     ]);
 
     foreach ($posts as $post) {
-        expect($post->status)->toBe(PostStatus::Scheduled)
+        expect($post->status)->toBe(PostStatus::PendingApproval)
+            ->and($post->approved_revision)->toBeNull()
             ->and($post->scheduled_at->equalTo($scheduledAt))->toBeTrue()
             ->and($post->created_via)->toBe(CreatedVia::Api)
             ->and($post->labels()->pluck('workspace_labels.id')->all())->toBe([$label->id]);
@@ -115,7 +117,15 @@ test('publishing immediately queues each independent post', function () {
         ],
     ]);
 
-    expect($posts->pluck('status')->all())->toBe([PostStatus::Publishing, PostStatus::Publishing]);
+    expect($posts->pluck('status')->all())->toBe([PostStatus::PendingApproval, PostStatus::PendingApproval]);
+    Queue::assertNotPushed(PublishPost::class);
+
+    foreach ($posts as $post) {
+        approveRevision($post);
+        UpdatePost::execute($workspace, $post->refresh(), ['status' => 'publishing'], $user);
+    }
+
+    expect($posts->map->fresh()->pluck('status')->all())->toBe([PostStatus::Publishing, PostStatus::Publishing]);
     Queue::assertPushed(PublishPost::class, 2);
     Queue::assertPushed(PublishPost::class, fn (PublishPost $job): bool => $job->post->id === $posts[0]->id);
     Queue::assertPushed(PublishPost::class, fn (PublishPost $job): bool => $job->post->id === $posts[1]->id);

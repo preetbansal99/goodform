@@ -10,7 +10,7 @@ import { computed } from 'vue';
 
 import { index as brain } from '@/actions/App/Http/Controllers/App/GoodformBrainController';
 import { index as learning } from '@/actions/App/Http/Controllers/App/GoodformLearningController';
-import trends from '@/actions/App/Http/Controllers/App/GoodformTrendController';
+import { index as trends } from '@/actions/App/Http/Controllers/App/GoodformTrendController';
 import InstagramOverview, {type InstagramOverview as InstagramOverviewData} from '@/components/goodform/InstagramOverview.vue';
 import AppLogo from '@/components/AppLogo.vue';
 import { useConnectChannelDialog } from '@/composables/useConnectChannelDialog';

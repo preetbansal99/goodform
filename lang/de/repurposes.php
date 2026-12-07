@@ -127,6 +127,7 @@ return [
         'statuses' => [
             'pending' => 'In Warteschlange',
             'processing' => 'Wird verarbeitet',
+            'pending_approval' => 'Wartet auf Freigabe',
             'published' => 'Repliziert',
             'drafted' => 'Entwurf',
             'skipped' => 'Übersprungen',

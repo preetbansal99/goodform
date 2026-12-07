@@ -127,6 +127,7 @@ return [
         'statuses' => [
             'pending' => 'Σε αναμονή',
             'processing' => 'Σε επεξεργασία',
+            'pending_approval' => 'Σε αναμονή έγκρισης',
             'published' => 'Αναπαράχθηκε',
             'drafted' => 'Πρόχειρο',
             'skipped' => 'Παραλείφθηκε',

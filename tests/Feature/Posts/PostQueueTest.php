@@ -16,7 +16,6 @@ use App\Models\Post;
 use App\Models\SocialAccount;
 use App\Models\User;
 use App\Models\Workspace;
-use App\Support\Media\MediaCopyBatch;
 use App\Support\PostingSchedule;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
@@ -64,11 +63,22 @@ function postQueuePayload(array $channels, array $overrides = []): array
 function postQueueStore(object $test, SocialAccount $channel, string $position = 'next'): Post
 {
     $test->actingAs($test->user)->from(route('app.posts.index'))
-        ->post(route('app.posts.store'), postQueuePayload([$channel], ['queue' => $position]))
+        ->post(route('app.posts.store'), postQueuePayload([$channel], ['status' => 'draft', 'queue' => null]))
+        ->assertSessionHasNoErrors();
+
+    $post = approveRevision(Post::findOrFail(session('created_post_ids')[0]));
+
+    $test->actingAs($test->user)->from(route('app.posts.index'))
+        ->put(route('app.posts.update', $post), [
+            'content_type' => ContentType::LinkedInPost->value,
+            'status' => 'scheduled',
+            'queue' => $position,
+            'content' => $post->content,
+        ])
         ->assertSessionHasNoErrors()
         ->assertRedirect(route('app.posts.index', ['tab' => 'queue']));
 
-    return Post::findOrFail(session('created_post_ids')[0]);
+    return $post->refresh();
 }
 
 function postQueueSlot(Post $post, string $timezone = 'America/Sao_Paulo'): string
@@ -87,16 +97,37 @@ test('storing with queue next gives each channel its own first slot', function (
     $this->actingAs($this->user)->from(route('app.posts.index'))
         ->post(route('app.posts.store'), postQueuePayload([$this->channel, $other]))
         ->assertSessionHasNoErrors()
-        ->assertRedirect(route('app.posts.index', ['tab' => 'queue']));
+        ->assertRedirect(route('app.posts.index', ['tab' => 'approvals']));
 
     $posts = Post::query()->whereIn('id', session('created_post_ids'))->get()
         ->keyBy(fn (Post $post): string => $post->social_account_id);
 
     expect($posts)->toHaveCount(2)
+        ->and($posts[$this->channel->id]->status)->toBe(PostStatus::PendingApproval)
         ->and($posts[$this->channel->id]->schedule_mode)->toBe(ScheduleMode::Queue)
+        ->and($posts[$this->channel->id]->scheduled_at)->toBeNull()
+        ->and($posts[$other->id]->status)->toBe(PostStatus::PendingApproval)
+        ->and($posts[$other->id]->schedule_mode)->toBe(ScheduleMode::Queue)
+        ->and($posts[$other->id]->scheduled_at)->toBeNull();
+
+    foreach ($posts as $post) {
+        approveRevision($post);
+        $this->actingAs($this->user)->from(route('app.posts.index'))
+            ->put(route('app.posts.update', $post), [
+                'content_type' => ContentType::LinkedInPost->value,
+                'status' => 'scheduled',
+                'queue' => 'next',
+                'content' => $post->content,
+            ])
+            ->assertSessionHasNoErrors()
+            ->assertRedirect(route('app.posts.index', ['tab' => 'queue']));
+    }
+
+    expect($posts[$this->channel->id]->refresh()->schedule_mode)->toBe(ScheduleMode::Queue)
         ->and($posts[$this->channel->id]->status)->toBe(PostStatus::Scheduled)
         ->and(postQueueSlot($posts[$this->channel->id]))->toBe('Mon 09:00')
-        ->and($posts[$other->id]->schedule_mode)->toBe(ScheduleMode::Queue)
+        ->and($posts[$other->id]->refresh()->schedule_mode)->toBe(ScheduleMode::Queue)
+        ->and($posts[$other->id]->status)->toBe(PostStatus::Scheduled)
         ->and(postQueueSlot($posts[$other->id], 'UTC'))->toBe('Tue 10:00');
 });
 
@@ -184,6 +215,7 @@ test('updating only the content of a queued post keeps every slot', function () 
     $first->refresh();
 
     expect($first->content)->toBe('Edited caption')
+        ->and($first->status)->toBe(PostStatus::PendingApproval)
         ->and($first->schedule_mode)->toBe(ScheduleMode::Queue)
         ->and(postQueueSlot($first))->toBe('Mon 09:00')
         ->and(postQueueSlot($second))->toBe('Wed 09:00');
@@ -198,7 +230,7 @@ test('giving a queued post a custom time pins it and the others keep their slots
         ->put(route('app.posts.update', $first), [
             'content_type' => ContentType::LinkedInPost->value,
             'status' => 'scheduled',
-            'content' => 'Pinned',
+            'content' => $first->content,
             'scheduled_at' => $custom->toIso8601String(),
         ])
         ->assertSessionHasNoErrors();
@@ -230,7 +262,7 @@ test('publishing a queued post now leaves the others in their slots', function (
     $second = postQueueStore($this, $this->channel);
 
     $this->actingAs($this->user)->from(route('app.posts.index'))
-        ->put(route('app.posts.update', $first), ['content_type' => ContentType::LinkedInPost->value, 'status' => 'publishing', 'content' => 'Now'])
+        ->put(route('app.posts.update', $first), ['content_type' => ContentType::LinkedInPost->value, 'status' => 'publishing', 'content' => $first->content])
         ->assertSessionHasNoErrors();
 
     expect($first->refresh()->schedule_mode)->toBeNull()
@@ -244,10 +276,10 @@ test('adding a draft to the queue puts it at the end', function () {
     $this->actingAs($this->user)->from(route('app.posts.index'))
         ->post(route('app.posts.store'), postQueuePayload([$this->channel], ['status' => 'draft', 'queue' => null]))
         ->assertSessionHasNoErrors();
-    $draft = Post::findOrFail(session('created_post_ids')[0]);
+    $draft = approveRevision(Post::findOrFail(session('created_post_ids')[0]));
 
     $this->actingAs($this->user)->from(route('app.posts.index'))
-        ->put(route('app.posts.update', $draft), ['content_type' => ContentType::LinkedInPost->value, 'status' => 'scheduled', 'queue' => 'next', 'content' => 'Joining'])
+        ->put(route('app.posts.update', $draft), ['content_type' => ContentType::LinkedInPost->value, 'status' => 'scheduled', 'queue' => 'next', 'content' => $draft->content])
         ->assertSessionHasNoErrors();
 
     $draft->refresh();
@@ -491,6 +523,7 @@ test('storing at a free posting slot places the post in that slot as a queue pos
     $next = postQueueStore($this, $this->channel);
 
     expect(postQueueSlot($post))->toBe('Wed 09:00')
+        ->and($post->status)->toBe(PostStatus::PendingApproval)
         ->and($post->schedule_mode)->toBe(ScheduleMode::Queue)
         ->and(postQueueSlot($next))->toBe('Mon 09:00');
 });
@@ -597,10 +630,10 @@ test('re-sending queue next on a queued post keeps its slot', function () {
     $second = postQueueStore($this, $this->channel);
 
     $this->actingAs($this->user)->from(route('app.posts.index'))
-        ->put(route('app.posts.update', $first), ['content_type' => ContentType::LinkedInPost->value, 'status' => 'scheduled', 'queue' => 'next', 'content' => 'Edited'])
+        ->put(route('app.posts.update', $first), ['content_type' => ContentType::LinkedInPost->value, 'status' => 'scheduled', 'queue' => 'next', 'content' => $first->content])
         ->assertSessionHasNoErrors();
 
-    expect($first->refresh()->content)->toBe('Edited')
+    expect($first->refresh()->status)->toBe(PostStatus::Scheduled)
         ->and($first->schedule_mode)->toBe(ScheduleMode::Queue)
         ->and(postQueueSlot($first))->toBe('Mon 09:00')
         ->and(postQueueSlot($second))->toBe('Wed 09:00');
@@ -612,7 +645,7 @@ test('queue top on a queued post moves it to the top', function () {
     $third = postQueueStore($this, $this->channel);
 
     $this->actingAs($this->user)->from(route('app.posts.index'))
-        ->put(route('app.posts.update', $second), ['content_type' => ContentType::LinkedInPost->value, 'status' => 'scheduled', 'queue' => 'top', 'content' => 'Urgent'])
+        ->put(route('app.posts.update', $second), ['content_type' => ContentType::LinkedInPost->value, 'status' => 'scheduled', 'queue' => 'top', 'content' => $second->content])
         ->assertSessionHasNoErrors();
 
     expect(postQueueSlot($second))->toBe('Mon 09:00')
@@ -631,12 +664,22 @@ test('recovering an empty legacy draft into the queue gives it a slot', function
     $this->actingAs($this->user)->from(route('app.posts.index'))
         ->post(route('app.posts.store'), postQueuePayload([$this->channel], ['recover_post_id' => $legacy->id]))
         ->assertSessionHasNoErrors()
+        ->assertRedirect(route('app.posts.index', ['tab' => 'approvals']));
+
+    $recovered = approveRevision(Post::findOrFail(session('created_post_ids')[0]));
+
+    $this->actingAs($this->user)->from(route('app.posts.index'))
+        ->put(route('app.posts.update', $recovered), [
+            'content_type' => ContentType::LinkedInPost->value,
+            'status' => 'scheduled',
+            'queue' => 'next',
+            'content' => $recovered->content,
+        ])
+        ->assertSessionHasNoErrors()
         ->assertRedirect(route('app.posts.index', ['tab' => 'queue']));
 
-    $recovered = Post::findOrFail(session('created_post_ids')[0]);
-
     expect(Post::find($legacy->id))->toBeNull()
-        ->and($recovered->schedule_mode)->toBe(ScheduleMode::Queue)
+        ->and($recovered->refresh()->schedule_mode)->toBe(ScheduleMode::Queue)
         ->and(postQueueSlot($recovered))->toBe('Wed 09:00')
         ->and(postQueueSlot($existing))->toBe('Mon 09:00');
 });
@@ -644,18 +687,14 @@ test('recovering an empty legacy draft into the queue gives it a slot', function
 test('enqueueing rolls back when the channel has no slot left', function () {
     DB::table('social_accounts')->where('id', $this->channel->id)->update(['posting_schedule' => null]);
 
-    expect(fn () => ReflowChannelQueue::withLock([$this->channel->id], fn () => DB::transaction(
-        fn () => CreateChannelPost::execute($this->workspace, $this->user, [
-            'social_account_id' => $this->channel->id,
+    expect(fn () => ReflowChannelQueue::withLock([$this->channel->id], fn () => DB::transaction(function (): void {
+        $post = Post::factory()->forAccount($this->channel)->approved()->create([
+            'user_id' => $this->user->id,
             'content' => 'Lost slot',
-            'media' => [],
-            'status' => PostStatus::Scheduled->value,
-            'queue' => QueuePosition::Next,
-            'content_type' => ContentType::LinkedInPost->value,
-            'meta' => [],
-            'label_ids' => [],
-        ], new MediaCopyBatch),
-    )))->toThrow(function (ValidationException $exception): void {
+        ]);
+
+        CreateChannelPost::enqueue($this->channel, $post, QueuePosition::Next);
+    })))->toThrow(function (ValidationException $exception): void {
         expect($exception->errors())->toHaveKey('queue');
     });
 
@@ -677,7 +716,8 @@ test('a member who needs approval editing a queued post without queue keeps its 
         ->and(postQueueSlot($queued))->toBe('Mon 09:00')
         ->and(postQueueSlot($next))->toBe('Wed 09:00');
 
-    ApprovePost::execute($queued, $this->user);
+    ApprovePost::execute($queued, $this->user, $queued->review_revision, postApprovalChecks());
+    UpdatePost::execute($this->workspace, $queued->refresh(), ['status' => 'scheduled', 'queue' => 'next'], $this->user);
 
     expect($queued->refresh()->status)->toBe(PostStatus::Scheduled)
         ->and($queued->schedule_mode)->toBe(ScheduleMode::Queue)
@@ -686,12 +726,19 @@ test('a member who needs approval editing a queued post without queue keeps its 
 });
 
 test('storing into the queue toasts that the posts were added, with a link to the first one', function () {
-    $post = postQueueStore($this, $this->channel);
+    $draft = approveRevision(Post::factory()->forAccount($this->channel)->create([
+        'user_id' => $this->user->id,
+        'content' => 'Approved caption',
+    ]));
+
+    $this->actingAs($this->user)
+        ->put(route('app.posts.schedule.update', $draft), ['action' => 'queue_next'])
+        ->assertSessionHasNoErrors();
 
     expect(session('flash.success'))->toBe(trans_choice('posts.composer.queue.added', 1, ['count' => 1]))
         ->and(session('flash.link'))->toBe([
             'label' => __('posts.actions.view'),
-            'url' => route('app.posts.index', ['post' => $post->id]),
+            'url' => route('app.posts.index', ['post' => $draft->id]),
         ]);
 });
 
@@ -711,7 +758,7 @@ test('a member who needs approval is told the queue request awaits approval, not
         ->assertSessionHas('flash.success', __('posts.approvals.requested'));
 });
 
-test('storing into the queue for several channels says how many were added and links the first one', function () {
+test('storing into the queue for several channels awaits approval and redirects to approvals', function () {
     $other = SocialAccount::factory()->create([
         'workspace_id' => $this->workspace->id,
         'platform' => Platform::LinkedIn,
@@ -719,10 +766,11 @@ test('storing into the queue for several channels says how many were added and l
         'posting_schedule' => PostingSchedule::empty()->withTime(2, '10:00'),
     ]);
 
-    $this->actingAs($this->user)
+    $this->actingAs($this->user)->from(route('app.posts.index'))
         ->post(route('app.posts.store'), postQueuePayload([$this->channel, $other]))
-        ->assertSessionHasNoErrors();
+        ->assertSessionHasNoErrors()
+        ->assertRedirect(route('app.posts.index', ['tab' => 'approvals']));
 
-    expect(session('flash.success'))->toBe(trans_choice('posts.composer.queue.added', 2, ['count' => 2]))
-        ->and(session('flash.link.url'))->toBe(route('app.posts.index', ['post' => data_get(session('created_post_ids'), 0)]));
+    expect(session('flash.success'))->toBe(__('posts.approvals.requested'))
+        ->and(Post::query()->whereIn('id', session('created_post_ids'))->pluck('status')->unique()->all())->toBe([PostStatus::PendingApproval]);
 });

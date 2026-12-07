@@ -35,11 +35,19 @@
 
 ## Test runs
 
-- The **focused run** had 884 passes, 3 failures and 4,779 assertions. All three failures came from `ProcessItemTest.php`. The tests expect immediate publication, scheduled posts after retry, or two enqueued publish jobs. The worker now sends these posts for review. GF-03 describes the separate issue with the activity status and copy.
-- The **complete unit suite** had 2,223 passes, 1 skip and 9,593 assertions.
-- The **complete feature suite** had 9,441 passes, 443 failures, 5 skips, 1 todo and 58,664 assertions. The failures span 44 files. Large groups include cross-surface parity (237), post workflows (86), MCP (28), publishing services (26), and API behavior (22). Many tests still expect unapproved scheduling or publication, or use scheduled fixtures without an approved revision. The full-suite failures still need triage before release, especially the Instagram first-comment, media recheck and retry cases that did not reach the behavior their tests intended to verify.
-- The **selected Chromium suite** had 56 passes, 4 failures and 548 assertions. Ideas, workspace insights and repurpose account health passed. One composer case and three approval cases still expect the previous queue and approval flow. Two additional browser probes verified valid Instagram approval and reproduced the missing collaborator display. An initial approval probe used a text-only Instagram test fixture. The valid-image rerun passed.
-- The **parallel runner** stopped when Pest's test impact analysis reported a missing-Git error in a worker. Git is installed, and the checkout has no `HEAD` commit. The sequential feature suite completed independently.
+- **Initial audit baseline (27 November 2026)**:
+  - Focused run: `884` passed, `3` failed (`ProcessItemTest.php`).
+  - Complete unit suite: `2,223` passed, `1` skipped (`9,593` assertions).
+  - Complete feature suite: `9,441` passed, `443` failed, `5` skipped, `1` todo (`58,664` assertions).
+  - Parallel runner failed due to orphan branch with no `HEAD` commit.
+- **Post-remediation verification (7 December 2026, after WP-0 through WP-7)**:
+  - **Complete unit suite (parallel)**: `2,223` passed, `1` skipped, `0` failures (`9,593` assertions, `23.53s`).
+  - **Complete feature suite (parallel)**: `10,020` passed, `5` skipped, `1` todo, `0` failures (`64,379` assertions, `183.96s`).
+  - **Total PHP suite**: `12,243` passed, `0` failures (`73,972` assertions).
+  - **Frontend & build checks**: `npx vue-tsc --noEmit` exited `0`; `npm run build` exited `0`; `./desktop/macos/build.sh` rebuilt and signed `build/macos/Goodform.app`.
+  - **Chromium probes (headless Chrome + Playwright)**: Verified `post-review-dialog-*` renders `@partner_handle` and `Publishing details` before approval on `/schedule?tab=approvals`, and verified `/schedule` and `/schedule/board` connect to `ws://127.0.0.1:8080` with `0` console, page, or WebSocket errors.
+  - **Resolved findings**: `GF-01` (fail-fast missing Meta credentials + browser Unified Login return), `GF-02` (signed local media URLs + pre-flight public URL validation), `GF-03` (`ItemStatus::PendingApproval` until sibling posts publish), `GF-04` (full Horizon `--queue=` list in `start-pilot.sh`), `GF-07` (Goodform copy in `lang/en/*`), `GF-08` (`Publishing details` in `PostApprovalActions.vue`), and `GF-09` (`reverb:start` + generated `.env` Reverb keys + `echo.ts` null-broadcaster guard). `GF-05` (reboot recovery) and `GF-06` (log-only local mail) remain as documented local-pilot behavior.
+  - Note: Pest Browser plugin tests (`tests/Browser/*`) require `playwright >= 1.63.0` (`package.json` pins `^1.61.1`), so browser verification used direct headless Chrome Playwright scripts against the compiled Vite bundle.
 
 [Test failure inventory](QA_TEST_FAILURES.csv) lists each feature-suite failure, selected browser-suite failure and the reproduced collaborator display defect.
 

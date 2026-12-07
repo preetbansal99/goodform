@@ -154,7 +154,7 @@ function fullPostBody(Request $request): mixed
 }
 
 beforeEach(function () {
-    Storage::fake();
+    Storage::fake(config('filesystems.default'), ['url' => 'https://cdn.goodform-test.com/storage']);
     Sleep::fake();
     fullPostWire(reset: true);
     config(['trypost.platforms.telegram.bot_token' => 'TESTTOKEN', 'trypost.platforms.discord.bot_token' => 'DISCORDTOKEN']);
@@ -447,13 +447,14 @@ function fullPostNormalize(mixed $value): mixed
 
     return preg_replace(
         [
+            '#^https://cdn\.goodform-test\.com#',
             '/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/',
             '/media\/\d{4}-\d{2}\//',
             '/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z/',
             '/\b([a-z]+(?:-[a-z]+)*)-\d+\b/',
             '/(urn:li:(?:document|image|share):|dms-uploads\/|app\.bsky\.feed\.post\/p)\d+/',
         ],
-        ['{uuid}', 'media/{month}/', '{now}', '$1-#', '$1#'],
+        ['', '{uuid}', 'media/{month}/', '{now}', '$1-#', '$1#'],
         $value,
     );
 }
@@ -489,6 +490,19 @@ function fullPostCreate(string $surface, array $payload): Post
     }
 
     return Post::query()->whereNotIn('id', $before)->sole();
+}
+
+function fullPostDispatch(string $surface, Post $post, array $changes = []): Post
+{
+    if ($surface === 'api') {
+        test()->withHeaders(parityApi(test()->token))
+            ->putJson(route('api.posts.update', $post), ['status' => 'publishing', ...$changes])
+            ->assertOk();
+    } else {
+        TryPostServer::actingAs(test()->user)->tool(PublishPostTool::class, ['post_id' => $post->id, ...Arr::except($changes, ['status'])])->assertOk();
+    }
+
+    return $post->fresh();
 }
 
 /**
@@ -1324,7 +1338,12 @@ test('a complete post published now through the api and through mcp reaches the 
 
     $post = fullPostCreate($surface, fullPostPayload(fullPostCase($name), 'publishing', $label->id));
 
-    expect($post->fresh()->publish_status)->toBe(PublishStatus::Published)
+    expect($post->status)->toBe(Status::PendingApproval)
+        ->and(fullPostPublished())->toBe([]);
+
+    $post = fullPostDispatch($surface, approveRevision($post));
+
+    expect($post->publish_status)->toBe(PublishStatus::Published)
         ->and($post->labels()->pluck('workspace_labels.id')->all())->toBe([$label->id])
         ->and(fullPostPublished())->toEqual(fullPostExpected($name));
 })->with('complete posts')->with('surfaces');
@@ -1332,8 +1351,15 @@ test('a complete post published now through the api and through mcp reaches the 
 test('a complete post scheduled through the api and through mcp reaches the network with every setting once due', function (string $name, string $surface) {
     fullPostFake();
     $label = WorkspaceLabel::factory()->create(['workspace_id' => $this->workspace->id]);
+    $payload = fullPostPayload(fullPostCase($name), 'scheduled', $label->id);
 
-    $post = fullPostCreate($surface, fullPostPayload(fullPostCase($name), 'scheduled', $label->id));
+    $post = fullPostCreate($surface, $payload);
+
+    expect($post->status)->toBe(Status::PendingApproval)
+        ->and($post->schedule_mode)->toBe(ScheduleMode::Custom)
+        ->and(fullPostPublished())->toBe([]);
+
+    $post = fullPostDispatch($surface, approveRevision($post), ['status' => 'scheduled', 'scheduled_at' => $payload['scheduled_at']]);
 
     expect($post->status)->toBe(Status::Scheduled)
         ->and($post->schedule_mode)->toBe(ScheduleMode::Custom)
@@ -1354,14 +1380,15 @@ test('a draft completed and published through api and mcp updates reaches the ne
 
     if ($surface === 'api') {
         $this->withHeaders(parityApi($this->token))
-            ->putJson(route('api.posts.update', $post), ['meta' => $case['meta'], 'status' => 'publishing'])
+            ->putJson(route('api.posts.update', $post), ['meta' => $case['meta']])
             ->assertOk();
     } else {
         TryPostServer::actingAs($this->user)->tool(UpdatePostTool::class, ['post_id' => $post->id, 'meta' => $case['meta']])->assertOk();
-        TryPostServer::actingAs($this->user)->tool(PublishPostTool::class, ['post_id' => $post->id])->assertOk();
     }
 
-    expect($post->fresh()->publish_status)->toBe(PublishStatus::Published)
+    $post = fullPostDispatch($surface, approveRevision($post->fresh()));
+
+    expect($post->publish_status)->toBe(PublishStatus::Published)
         ->and(fullPostPublished())->toEqual(fullPostExpected($name));
 })->with('complete posts')->with('surfaces');
 
@@ -1415,6 +1442,13 @@ test('a batch with per-network caption, media and settings reaches each network 
     } else {
         TryPostServer::actingAs($this->user)->tool(CreatePostsTool::class, $payload)->assertOk();
     }
+
+    $posts = Post::query()->where('workspace_id', $this->workspace->id)->get();
+
+    expect($posts->pluck('status')->unique()->all())->toBe([Status::PendingApproval])
+        ->and(fullPostPublished())->toBe([]);
+
+    $posts->each(fn (Post $post) => fullPostDispatch($surface, approveRevision($post)));
 
     $statuses = collect(fullPostPublished())->filter(fn (array $request): bool => str_ends_with($request[1], '/api/v1/statuses'))->values();
     $records = collect(fullPostPublished())->filter(fn (array $request): bool => str_ends_with($request[1], 'createRecord'))->values();

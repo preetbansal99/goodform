@@ -1196,6 +1196,13 @@ return [
             'request' => 'Request approval',
             'request_hint' => 'Send this post for review.',
             'approved' => 'Approved',
+            'publishing_details' => 'Publishing details',
+            'yes' => 'Yes',
+            'no' => 'No',
+            'first_comment' => 'First comment',
+            'thread_replies' => 'Thread replies',
+            'alt_text' => 'Alt text',
+            'user_tags' => 'Tagged people',
             'checks' => [
                 'evidence' => 'I verified the facts and claims.',
                 'voice' => 'The message fits the audience and voice.',

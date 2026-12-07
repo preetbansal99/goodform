@@ -19,6 +19,7 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 beforeEach(function () {
+    $this->freezeSecond();
     Storage::fake();
     ['user' => $this->user, 'workspace' => $this->workspace, 'token' => $this->token] = parityContext();
 });
@@ -33,22 +34,27 @@ test('instagram first comments can be saved as a draft before a reconnect and th
     $post = Post::factory()->forAccount($account, $type)->draft()->create(['user_id' => $this->user->id]);
     $comment = ['text' => 'More details in the bio', 'media' => []];
 
-    $response = pollParityUpdate($surface, $post, ['meta' => ['thread_replies' => [$comment]]]);
-    match ($surface) {
-        'mcp' => $response->assertOk(),
-        'web', 'api' => $response->assertSessionHasNoErrors(),
-    };
-    expect(data_get($post->fresh()->meta, 'thread_replies'))->toBe([$comment]);
-
     $upload = Media::factory()->temporaryUpload($this->workspace)->stored();
     if ($type === ContentType::InstagramReel) {
         $upload = $upload->video()->state(['meta' => ['width' => 1080, 'height' => 1920, 'duration' => 20]]);
     }
     $upload = $upload->create();
+
+    $response = pollParityUpdate($surface, $post, [
+        'media' => [$surface === 'web' ? MediaItem::fromMedia($upload)->toArray() : ['upload_token' => $upload->upload_token]],
+        'meta' => ['thread_replies' => [$comment]],
+    ]);
+    match ($surface) {
+        'mcp' => $response->assertOk(),
+        'web', 'api' => $response->assertSessionHasNoErrors(),
+    };
+    expect(data_get($post->fresh()->meta, 'thread_replies'))->toBe([$comment]);
+    $post = approveRevision($post->fresh());
+
     $schedule = [
         'status' => Status::Scheduled->value,
         'scheduled_at' => now()->addDay()->toIso8601String(),
-        'media' => [$surface === 'web' ? MediaItem::fromMedia($upload)->toArray() : ['upload_token' => $upload->upload_token]],
+        'media' => $surface === 'web' ? $post->media : [['id' => $post->media[0]['id']]],
         'meta' => ['thread_replies' => [$comment]],
     ];
 
@@ -89,12 +95,14 @@ test('approval rechecks an instagram comment grant that was revoked while awaiti
     $post->update(['media' => [MediaItem::fromMedia($photo)->toArray()]]);
 
     $message = __('channels.permissions.thread_replies.message', ['network' => 'Instagram']);
+    $humanReview = __('posts.approvals.errors.human_review_required');
     match ($surface) {
-        'web' => $this->actingAs($this->user)->putJson(route('app.posts.approve', $post))->assertUnprocessable()
+        'web' => $this->actingAs($this->user)->putJson(route('app.posts.approve', $post), postApprovalPayload($post->fresh()))->assertUnprocessable()
             ->assertJsonValidationErrors(['meta.thread_replies' => $message]),
-        'api' => $this->withHeaders(parityApi($this->token))->postJson(route('api.posts.approve', $post))->assertUnprocessable()
-            ->assertJsonValidationErrors(['meta.thread_replies' => $message]),
-        'mcp' => TryPostServer::actingAs($this->user)->tool(ApprovePostTool::class, ['post_id' => $post->id])->assertHasErrors([$message]),
+        'api' => $this->withHeaders(parityApi($this->token))->postJson(route('api.posts.approve', $post), postApprovalPayload($post->fresh()))->assertForbidden()
+            ->assertJsonPath('message', $humanReview),
+        'mcp' => TryPostServer::actingAs($this->user)->tool(ApprovePostTool::class, ['post_id' => $post->id])
+            ->assertHasErrors([$humanReview]),
     };
 
     expect($post->fresh()->status)->toBe(Status::PendingApproval);

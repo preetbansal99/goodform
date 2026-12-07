@@ -81,6 +81,7 @@ return [
             'stale_idea_order' => 'Ide sudah berubah sejak halaman ini dibuka. Muat ulang halaman, lalu coba lagi.',
             'move_failed' => 'Ide ini tidak bisa dipindahkan. Muat ulang halaman, lalu coba lagi.',
             'generate_failed' => 'Ide tidak bisa dibuat. Coba lagi.',
+            'chatgpt_connect' => 'Hubungkan ChatGPT di Brain Studio untuk membuat ide.',
         ],
     ],
     'templates' => [

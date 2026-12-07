@@ -127,6 +127,7 @@ return [
         'statuses' => [
             'pending' => '待機中',
             'processing' => '処理中',
+            'pending_approval' => '承認待ち',
             'published' => '再投稿済み',
             'drafted' => '下書き',
             'skipped' => 'スキップ',

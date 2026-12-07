@@ -48,7 +48,12 @@ class InstagramController extends SocialController
 
     private function connectLegacy(Request $request, Workspace $workspace): Response
     {
-        $driver = $this->pilotDriver($request, $workspace) ?? Socialite::driver($this->driver);
+        $driver = $this->pilotDriver($request, $workspace);
+        if ($driver === null) {
+            $this->ensureProviderCredentials($this->driver, ConnectFlowException::INSTAGRAM_SETUP_REQUIRED);
+            $driver = Socialite::driver($this->driver);
+        }
+
         $url = $driver
             ->scopes($this->consentScopes())
             ->redirect()
@@ -221,7 +226,7 @@ class InstagramController extends SocialController
         }
 
         $credentials = $workspace->goodform_instagram_credentials;
-        if ($credentials === null) {
+        if (! filled(data_get($credentials, 'client_id')) || ! filled(data_get($credentials, 'client_secret'))) {
             return null;
         }
 

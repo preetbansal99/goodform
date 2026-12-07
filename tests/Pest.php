@@ -22,6 +22,7 @@ use App\Services\Http\HostResolver;
 use App\Support\ChannelPermissions;
 use App\Support\Social\PendingConnection;
 use App\Support\Social\Poll;
+use Database\Factories\PostFactory;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request as HttpClientRequest;
 use Illuminate\Support\Facades\Bus;
@@ -200,6 +201,17 @@ function postApprovalChecks(): array
 function postApprovalPayload(Post $post): array
 {
     return ['review_revision' => $post->review_revision, 'checks' => postApprovalChecks()];
+}
+
+function approveRevision(Post $post, ?User $approver = null): Post
+{
+    $post = PostFactory::markApproved($post);
+
+    if ($approver !== null) {
+        $post->forceFill(['approved_by' => $approver->id])->saveQuietly();
+    }
+
+    return $post;
 }
 
 /**

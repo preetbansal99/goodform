@@ -161,10 +161,23 @@ class Media extends Model
         $this->save();
     }
 
+    public static function usesLocalTemporaryUrl(): bool
+    {
+        $disk = config('filesystems.default');
+        $configured = config("filesystems.disks.{$disk}", []);
+        $active = Storage::disk($disk)->getConfig();
+
+        return ($active['driver'] ?? $configured['driver'] ?? null) === 'local'
+            && ($active['serve'] ?? false) === true
+            && ($active['visibility'] ?? $configured['visibility'] ?? null) !== 'public';
+    }
+
     protected function url(): Attribute
     {
         return Attribute::make(
-            get: fn () => Storage::url($this->path),
+            get: fn () => self::usesLocalTemporaryUrl()
+                ? $this->getTemporaryUrl(60)
+                : Storage::url($this->path),
         );
     }
 

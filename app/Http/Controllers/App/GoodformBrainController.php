@@ -66,7 +66,7 @@ class GoodformBrainController extends Controller
         Inertia::encryptHistory();
 
         return Inertia::render('goodform/Brain', [
-            'provider' => Arr::only($provider, ['provider', 'model', 'configured']),
+            'provider' => Arr::only($provider, ['provider', 'model', 'configured', 'local']),
             'chatgpt' => $provider['provider'] === ChatGptPlan::PROVIDER ? [
                 'email' => $registration['email'] ?? null,
                 'connected' => $provider['configured'],
@@ -196,7 +196,7 @@ class GoodformBrainController extends Controller
     }
 
     /**
-     * @param  array{provider: string, model: string, hash: string, configured: bool}  $provider
+     * @param  array{provider: string, model: string, hash: string, configured: bool, local?: bool}  $provider
      * @return array<string, mixed>
      */
     private function runProps(GoodformBrainRun $run, array $provider, Workspace $workspace): array

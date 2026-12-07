@@ -119,16 +119,11 @@ class InstagramPublisher
         $firstMedia = $media->first();
         $contentType = $this->post->content_type;
 
-        if (config('goodform_pilot.enabled') && Storage::getDefaultDriver() === 'local') {
-            if ($contentType === ContentType::InstagramReel
-                && ($this->post->socialAccount->usesInstagramUnifiedLogin() || $this->post->socialAccount->platform === Platform::InstagramFacebook)) {
-                return $this->publishLocalReel($instagramId, $accessToken, $content, $firstMedia);
-            }
-
-            throw new InstagramPublishException(
-                userMessage: 'This Instagram format or connection requires media that Meta can fetch. The Mac pilot can upload a Reel through an Instagram channel connected with Unified Login or Facebook Login.',
-                category: ErrorCategory::MediaFormat,
-            );
+        if (config('goodform_pilot.enabled')
+            && Storage::getDefaultDriver() === 'local'
+            && $contentType === ContentType::InstagramReel
+            && ($this->post->socialAccount->usesInstagramUnifiedLogin() || $this->post->socialAccount->platform === Platform::InstagramFacebook)) {
+            return $this->publishLocalReel($instagramId, $accessToken, $content, $firstMedia);
         }
 
         return match ($contentType) {
@@ -254,6 +249,8 @@ class InstagramPublisher
 
     private function publishReel(string $instagramId, string $accessToken, ?string $content, MediaItem $media): array
     {
+        $this->assertPublicMediaUrl($media->url);
+
         $containerId = $this->createContainer($instagramId, [
             'video_url' => $media->url,
             'caption' => $content,
@@ -334,6 +331,8 @@ class InstagramPublisher
 
     private function publishStory(string $instagramId, string $accessToken, MediaItem $media): array
     {
+        $this->assertPublicMediaUrl($media->url);
+
         $isVideo = $media->isVideo();
 
         $params = [
@@ -361,6 +360,10 @@ class InstagramPublisher
     /** @param  Collection<int, MediaItem>  $mediaCollection */
     private function publishCarousel(string $instagramId, string $accessToken, ?string $content, Collection $mediaCollection): array
     {
+        foreach ($mediaCollection as $media) {
+            $this->assertPublicMediaUrl($media->url);
+        }
+
         // Step 1: Create containers for each media item
         $childContainers = [];
         $processingChildContainers = [];
@@ -545,6 +548,8 @@ class InstagramPublisher
         if (! $this->post->content_type?->supportsCustomVideoCover()) {
             return $this->thumbOffsetParam($media);
         }
+
+        $this->assertPublicMediaUrl($cover->url);
 
         try {
             return ['cover_url' => $this->coverUrl($cover)];
@@ -880,6 +885,12 @@ class InstagramPublisher
      */
     private function createContainer(string $instagramId, array $parameters, string $label): string
     {
+        foreach (['image_url', 'video_url', 'cover_url'] as $urlKey) {
+            if (isset($parameters[$urlKey]) && is_string($parameters[$urlKey])) {
+                $this->assertPublicMediaUrl($parameters[$urlKey]);
+            }
+        }
+
         $response = $this->sendGraphRequest(
             fn (): Response => $this->socialHttp()->post("{$this->baseUrl}/{$instagramId}/media", $parameters),
         );
@@ -940,6 +951,44 @@ class InstagramPublisher
             $values,
             fn (mixed $value): bool => $this->stringId($value) !== null,
         ));
+    }
+
+    private function assertPublicMediaUrl(string $url): void
+    {
+        $parts = parse_url(trim($url));
+        $scheme = is_array($parts) ? strtolower((string) ($parts['scheme'] ?? '')) : '';
+        $rawHost = is_array($parts) ? trim((string) ($parts['host'] ?? ''), '[]') : '';
+        $host = strtolower(rtrim($rawHost, '.'));
+
+        if (! in_array($scheme, ['http', 'https'], true) || $host === '' || str_contains($host, '%')) {
+            throw $this->unfetchableMediaUrlException();
+        }
+
+        if ($host === 'localhost'
+            || str_ends_with($host, '.localhost')
+            || str_ends_with($host, '.local')) {
+            throw $this->unfetchableMediaUrlException();
+        }
+
+        if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
+            $isPublicIp = filter_var(
+                $host,
+                FILTER_VALIDATE_IP,
+                FILTER_FLAG_IPV4 | FILTER_FLAG_IPV6 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE | FILTER_FLAG_GLOBAL_RANGE,
+            );
+
+            if ($isPublicIp === false) {
+                throw $this->unfetchableMediaUrlException();
+            }
+        }
+    }
+
+    private function unfetchableMediaUrlException(): InstagramPublishException
+    {
+        return new InstagramPublishException(
+            userMessage: 'Instagram requires media at a publicly reachable URL (Meta cannot fetch localhost, loopback, or private network URLs). Configure Cloudflare R2 or S3 (FILESYSTEM_DISK=r2 or s3) or expose your app via an HTTPS tunnel.',
+            category: ErrorCategory::MediaFormat,
+        );
     }
 
     private function handleApiError(Response $response): never

@@ -46,7 +46,7 @@ function scheduleActionPost(SocialAccount $channel, User $user, array $attribute
 
 function scheduleActionQueued(SocialAccount $channel, User $user): Post
 {
-    $post = scheduleActionPost($channel, $user, ['status' => PostStatus::Scheduled, 'schedule_mode' => ScheduleMode::Queue]);
+    $post = approveRevision(scheduleActionPost($channel, $user, ['status' => PostStatus::Scheduled, 'schedule_mode' => ScheduleMode::Queue]));
 
     ReflowChannelQueue::handle($channel, $post, QueuePosition::Next);
 
@@ -73,7 +73,7 @@ test('draft on a queued post unqueues it and the rest of the queue keeps its slo
 });
 
 test('queue next on a draft adds it to the queue', function () {
-    $draft = scheduleActionPost($this->channel, $this->user);
+    $draft = approveRevision(scheduleActionPost($this->channel, $this->user));
 
     $this->actingAs($this->user)
         ->put(route('app.posts.schedule.update', $draft), ['action' => 'queue_next'])
@@ -133,7 +133,7 @@ test('queue top moves the last queued post to the front', function () {
 });
 
 test('publish now dispatches the publish job', function () {
-    $draft = scheduleActionPost($this->channel, $this->user);
+    $draft = approveRevision(scheduleActionPost($this->channel, $this->user));
 
     $this->actingAs($this->user)
         ->put(route('app.posts.schedule.update', $draft), ['action' => 'publish_now'])
@@ -195,7 +195,7 @@ test('a post of another workspace is not found', function () {
 });
 
 test('publish now from any tab of the publish list goes to the queue tab', function (string $tab) {
-    $draft = scheduleActionPost($this->channel, $this->user);
+    $draft = approveRevision(scheduleActionPost($this->channel, $this->user));
 
     $this->actingAs($this->user)
         ->from(route('app.posts.index', ['tab' => $tab, 'tz' => 'UTC']))
@@ -204,7 +204,7 @@ test('publish now from any tab of the publish list goes to the queue tab', funct
 })->with(['drafts', 'sent', 'approvals', 'queue']);
 
 test('publish now from a channel page goes to that channel queue tab', function () {
-    $draft = scheduleActionPost($this->channel, $this->user);
+    $draft = approveRevision(scheduleActionPost($this->channel, $this->user));
 
     $this->actingAs($this->user)
         ->from(route('app.channels.publish', ['account' => $this->channel, 'tab' => 'drafts']))
@@ -213,7 +213,7 @@ test('publish now from a channel page goes to that channel queue tab', function 
 });
 
 test('publish now from the calendar stays on the calendar', function () {
-    $draft = scheduleActionPost($this->channel, $this->user);
+    $draft = approveRevision(scheduleActionPost($this->channel, $this->user));
     $calendar = route('app.calendar', ['view' => 'month']);
 
     $this->actingAs($this->user)
@@ -222,7 +222,7 @@ test('publish now from the calendar stays on the calendar', function () {
         ->assertRedirect($calendar);
 });
 
-test('a member who needs approval stays on the tab after publish now, since the post only goes to approval', function () {
+test('a member who needs approval is redirected to approvals after publish now', function () {
     $member = User::factory()->create(['account_id' => $this->user->account_id]);
     $this->workspace->members()->attach($member->id, membershipPivot('approval'));
     $member->update(['current_workspace_id' => $this->workspace->id]);
@@ -232,7 +232,8 @@ test('a member who needs approval stays on the tab after publish now, since the 
     $this->actingAs($member)
         ->from($drafts)
         ->put(route('app.posts.schedule.update', $draft), ['action' => 'publish_now'])
-        ->assertRedirect($drafts);
+        ->assertRedirect(route('app.posts.index', ['tab' => 'approvals']))
+        ->assertSessionHas('flash.success', __('posts.approvals.requested'));
 
     expect($draft->fresh()->status)->toBe(PostStatus::PendingApproval);
 });
@@ -249,7 +250,7 @@ test('moving a post to drafts stays on the tab it was moved from', function () {
 
 test('adding a draft to the queue from its card stays on the tab it was added from', function (string $action, bool $onChannelPage) {
     $this->channel->update(['posting_schedule' => PostingSchedule::empty()->withTime(1, '10:00')]);
-    $draft = scheduleActionPost($this->channel, $this->user);
+    $draft = approveRevision(scheduleActionPost($this->channel, $this->user));
     $drafts = $onChannelPage
         ? route('app.channels.publish', ['account' => $this->channel, 'tab' => 'drafts'])
         : route('app.posts.index', ['tab' => 'drafts']);
@@ -267,7 +268,7 @@ test('adding a draft to the queue from its card stays on the tab it was added fr
 ]);
 
 test('queue next toasts that the post was added, with a link to its details', function () {
-    $draft = scheduleActionPost($this->channel, $this->user);
+    $draft = approveRevision(scheduleActionPost($this->channel, $this->user));
 
     $this->actingAs($this->user)
         ->put(route('app.posts.schedule.update', $draft), ['action' => 'queue_next'])
@@ -304,7 +305,7 @@ test('a member who needs approval is told the queue request awaits approval', fu
     $this->actingAs($member)
         ->put(route('app.posts.schedule.update', $draft), ['action' => 'queue_next'])
         ->assertSessionHas('flash.success', __('posts.approvals.requested'))
-        ->assertSessionHas('flash.link.url', route('app.posts.index', ['post' => $draft->id]));
+        ->assertSessionMissing('flash.link');
 });
 
 test('the toast reaches a partial reload that does not ask for it', function () {

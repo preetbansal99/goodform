@@ -24,6 +24,7 @@ use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use Laravel\Ai\AiManager;
 use Laravel\Ai\Files\Image;
 use Laravel\Ai\Responses\StructuredAgentResponse;
 use RuntimeException;
@@ -35,10 +36,10 @@ class GoodformBrain
         'grounding', 'creator_fit', 'originality', 'execution_detail', 'measurement', 'voice',
     ];
 
-    /** @return array{provider: string, model: string, hash: string, configured: bool, chatgpt?: GoodformChatGptConnection|null} */
+    /** @return array{provider: string, model: string, hash: string, configured: bool, local: bool, chatgpt?: GoodformChatGptConnection|null} */
     public static function provider(string $workspaceId, string $userId): array
     {
-        if (ChatGptPlan::available()) {
+        $chatGptProvider = static function () use ($workspaceId, $userId): array {
             $connection = app(ChatGptPlan::class)->connection($workspaceId, $userId);
             $model = $connection?->registration['model'] ?? '';
 
@@ -47,35 +48,70 @@ class GoodformBrain
                 'model' => $model,
                 'hash' => hash('sha256', json_encode([ChatGptPlan::PROVIDER, $model, $connection?->registration['client_id'] ?? null], JSON_THROW_ON_ERROR)),
                 'configured' => $connection?->canGenerate() ?? false,
+                'local' => false,
                 'chatgpt' => $connection,
             ];
-        }
+        };
 
         $provider = (string) config('goodform_brain.provider');
-        $settings = (array) config("ai.providers.{$provider}");
+        if ($provider === ChatGptPlan::PROVIDER && ChatGptPlan::available()) {
+            return $chatGptProvider();
+        }
+
+        $settings = $provider === ChatGptPlan::PROVIDER ? [] : (array) config("ai.providers.{$provider}");
+        $driver = data_get($settings, 'driver');
+        $isSupportedDriver = in_array($driver, ['openai', 'anthropic', 'gemini', 'openai-compatible', 'openrouter', 'deepseek', 'groq', 'mistral', 'xai'], true);
+
+        $url = trim((string) data_get($settings, 'url', ''));
+        $isLoopback = false;
+        if ($url === '') {
+            $validEndpoint = $driver !== 'openai-compatible';
+        } else {
+            $parts = filter_var($url, FILTER_VALIDATE_URL) !== false ? parse_url($url) : false;
+            if (! is_array($parts) || isset($parts['user']) || isset($parts['pass'])) {
+                $validEndpoint = false;
+            } else {
+                $scheme = strtolower((string) ($parts['scheme'] ?? ''));
+                $host = strtolower((string) ($parts['host'] ?? ''));
+                $isLoopback = $driver === 'openai-compatible'
+                    && in_array($scheme, ['http', 'https'], true)
+                    && in_array($host, ['127.0.0.1', 'localhost'], true);
+                $validEndpoint = $scheme === 'https' || $isLoopback;
+            }
+        }
+
         $model = (string) config('goodform_brain.model');
         if (blank($model)) {
             $model = (string) data_get($settings, 'models.text.default', '');
         }
-
-        $driver = data_get($settings, 'driver');
-        $url = (string) data_get($settings, 'url', '');
-        $validEndpoint = Str::startsWith($url, 'https://');
-        if (blank($url)) {
-            $validEndpoint = $driver !== 'openai-compatible';
+        if (blank($model) && $isSupportedDriver) {
+            $model = (string) rescue(
+                fn (): string => (string) app(AiManager::class)->textProvider($provider)->defaultTextModel(),
+                '',
+                report: false,
+            );
         }
 
-        $configured = in_array($driver, ['openai', 'anthropic', 'gemini', 'openai-compatible', 'openrouter', 'deepseek', 'groq', 'mistral', 'xai'], true)
-            && $validEndpoint
-            && filled(data_get($settings, 'key'))
-            && filled($model);
+        $hasCredentials = filled(data_get($settings, 'key')) || $isLoopback;
+        $configured = $isSupportedDriver && $validEndpoint && $hasCredentials && filled($model);
 
-        return [
+        $hosted = [
             'provider' => $provider,
             'model' => $model,
             'hash' => hash('sha256', json_encode([$provider, $model, $driver, $url], JSON_THROW_ON_ERROR)),
             'configured' => $configured,
+            'local' => $isLoopback,
         ];
+
+        if ($hosted['configured']) {
+            return $hosted;
+        }
+
+        if (ChatGptPlan::available()) {
+            return $chatGptProvider();
+        }
+
+        return $hosted;
     }
 
     /**

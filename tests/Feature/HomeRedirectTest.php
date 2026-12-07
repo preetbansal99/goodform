@@ -10,10 +10,10 @@ test('home redirects to login for guests', function () {
     $response->assertRedirect(route('login'));
 });
 
-test('home redirects to calendar for authenticated users', function () {
+test('home redirects to goodform workspace for authenticated users', function () {
     $user = User::factory()->create();
 
     $response = $this->actingAs($user)->get(route('app.home'));
 
-    $response->assertRedirect(route('app.calendar'));
+    $response->assertRedirect(route('app.goodform'));
 });

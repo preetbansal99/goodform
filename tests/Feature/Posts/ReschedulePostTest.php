@@ -65,7 +65,7 @@ function rescheduleQueued(SocialAccount $channel, User $user): Post
 }
 
 test('reschedule moves a custom post to the instant it receives', function () {
-    $post = rescheduleCustom($this->channel, $this->user);
+    $post = approveRevision(rescheduleCustom($this->channel, $this->user));
 
     $this->actingAs($this->user)
         ->put(route('app.posts.schedule.update', $post), ['action' => 'reschedule', 'scheduled_at' => '2026-10-06T14:00:00Z'])
@@ -154,7 +154,7 @@ test('reschedule keeps a custom post custom on a free slot of its channel', func
 });
 
 test('a custom post sent to a free slot of its channel goes into the queue at that slot', function () {
-    $post = rescheduleCustom($this->channel, $this->user);
+    $post = approveRevision(rescheduleCustom($this->channel, $this->user));
     $slot = CarbonImmutable::parse('2026-10-07 09:00', 'UTC');
 
     $this->actingAs($this->user)
@@ -214,7 +214,7 @@ test('a post sent to the queue at an instant that is not a slot is refused inste
 });
 
 test('a post sent to a slot past the queue window becomes custom at that slot', function () {
-    $post = rescheduleQueued($this->channel, $this->user);
+    $post = approveRevision(rescheduleQueued($this->channel, $this->user));
     $slot = CarbonImmutable::parse('2027-02-03 09:00', 'UTC');
 
     $this->actingAs($this->user)
@@ -532,7 +532,7 @@ test('reschedule without a time field is refused and keeps a draft\'s date', fun
 });
 
 test('another action ignores a stray past time', function () {
-    $draft = reschedulePost($this->channel, $this->user);
+    $draft = approveRevision(reschedulePost($this->channel, $this->user));
 
     $this->actingAs($this->user)
         ->put(route('app.posts.schedule.update', $draft), ['action' => 'queue_next', 'scheduled_at' => now()->subDay()->toIso8601String()])
@@ -547,7 +547,7 @@ test('another action ignores a stray past time', function () {
 });
 
 test('reschedule from the publish list stays on the page it came from', function () {
-    $post = rescheduleCustom($this->channel, $this->user);
+    $post = approveRevision(rescheduleCustom($this->channel, $this->user));
 
     $this->actingAs($this->user)
         ->from(route('app.posts.index'))

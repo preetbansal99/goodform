@@ -179,7 +179,7 @@ function apiSweepSnapshot(array $records, string $apiTokenId): array
     return [
         ...collect($records)
             ->filter(fn (mixed $record): bool => is_object($record))
-            ->map(fn (object $record): ?array => $record->fresh()?->makeVisible($record->getHidden())->attributesToArray())
+            ->map(fn (object $record): ?array => $record->fresh()?->setAppends([])->makeVisible($record->getHidden())->attributesToArray())
             ->all(),
         'post_media' => $records['post']->ownedMedia()->count(),
         'apiToken' => AccessToken::query()->find($apiTokenId)?->attributesToArray(),

@@ -1196,6 +1196,13 @@ return [
             'request' => 'Freigabe anfragen',
             'request_hint' => 'Sende den Beitrag zur Prüfung.',
             'approved' => 'Freigegeben',
+            'publishing_details' => 'Veröffentlichungsdetails',
+            'yes' => 'Ja',
+            'no' => 'Nein',
+            'first_comment' => 'Erster Kommentar',
+            'thread_replies' => 'Thread-Antworten',
+            'alt_text' => 'Alternativtext',
+            'user_tags' => 'Markierte Personen',
             'checks' => [
                 'evidence' => 'Ich habe Fakten und Aussagen geprüft.',
                 'voice' => 'Die Botschaft passt zu Zielgruppe und Ton.',

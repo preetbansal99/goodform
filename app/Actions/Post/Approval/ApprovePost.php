@@ -6,10 +6,14 @@ namespace App\Actions\Post\Approval;
 
 use App\Enums\Post\ApprovalDecision;
 use App\Enums\Post\Status as PostStatus;
+use App\Enums\PostPlatform\ContentType;
+use App\Enums\SocialAccount\GatedFeature;
 use App\Models\Post;
 use App\Models\User;
+use App\Support\ChannelPermissions;
 use App\Support\PostApproval;
 use App\Support\PostStatusRules;
+use App\Support\ThreadReplies;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
 
@@ -31,6 +35,21 @@ class ApprovePost
             }
 
             PostStatusRules::assertStoredPostPublishable($post);
+
+            if ($post->socialAccount !== null
+                && GatedFeature::ThreadReplies->isRequiredToPublish($post->meta)
+                && ThreadReplies::supportsPostType($post->socialAccount->platform, ContentType::forPost($post, $post->socialAccount->platform))
+                && ChannelPermissions::enabled($post->socialAccount->platform, GatedFeature::ThreadReplies)
+                && ChannelPermissions::lacks($post->socialAccount, GatedFeature::ThreadReplies)) {
+                throw ValidationException::withMessages([
+                    GatedFeature::ThreadReplies->postValidationField() => ChannelPermissions::reconnectMessage(
+                        $post->socialAccount->platform,
+                        GatedFeature::ThreadReplies,
+                        $approver->can('manageAccounts', $post->socialAccount->workspace),
+                    ),
+                ]);
+            }
+
             $requester = $post->approvalRequester();
 
             PostApproval::recordDecision($post, $approver, ApprovalDecision::Approved, $checks);

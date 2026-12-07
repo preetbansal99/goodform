@@ -71,7 +71,7 @@ function moveToSlotCustomPost(SocialAccount $channel, User $user, array $attribu
 }
 
 test('a custom post dropped on a free slot becomes a queue post at that slot', function () {
-    $custom = moveToSlotCustomPost($this->channel, $this->user);
+    $custom = approveRevision(moveToSlotCustomPost($this->channel, $this->user));
 
     $this->actingAs($this->user)
         ->put(route('app.channels.queue.slot', $this->channel), ['post_id' => $custom->id, 'slot_at' => '2026-10-06T12:00:00+00:00'])

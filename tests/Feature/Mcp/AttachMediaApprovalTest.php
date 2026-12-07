@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Actions\Post\AppendPostMedia;
 use App\Actions\Post\Approval\ApprovePost;
 use App\Actions\Post\CreatePosts;
+use App\Actions\Post\UpdatePost;
 use App\Dto\MediaItem;
 use App\Enums\Post\Status as PostStatus;
 use App\Enums\PostPlatform\ContentType;
@@ -42,17 +43,11 @@ beforeEach(function () {
     $this->publisher = workspaceMember($this->workspace, 'member');
     $this->channel = SocialAccount::factory()->linkedin()->create(['workspace_id' => $this->workspace->id, 'timezone' => 'UTC']);
 
-    $this->scheduled = CreatePosts::execute($this->workspace, $this->owner, [
-        'status' => 'scheduled',
-        'scheduled_at' => now()->addDays(2)->toIso8601String(),
+    $this->scheduled = Post::factory()->forAccount($this->channel, ContentType::LinkedInPost)->scheduled()->approved()->create([
+        'user_id' => $this->owner->id,
         'content' => 'Approved and scheduled',
-        'media' => [],
-        'destinations' => [[
-            'social_account_id' => $this->channel->id,
-            'content_type' => ContentType::LinkedInPost->value,
-            'meta' => [],
-        ]],
-    ])->sole();
+        'scheduled_at' => now()->addDays(2),
+    ]);
 
     Http::fake([
         'example.com/photo.png' => Http::response(
@@ -103,14 +98,14 @@ test('a requester attaching media to an approved post sends it back for approval
     'from upload' => [AttachMediaFromUploadTool::class],
 ]);
 
-test('a direct publisher attaching media keeps the post scheduled', function (string $tool) {
+test('a direct publisher attaching media to a scheduled post sends it back for approval', function (string $tool) {
     attachMediaApprovalCall($this, $this->publisher, $tool);
 
     $post = $this->scheduled->fresh();
 
     expect($post->media)->toHaveCount(1)
-        ->and($post->status)->toBe(PostStatus::Scheduled)
-        ->and($post->approval_requested_by)->toBeNull();
+        ->and($post->status)->toBe(PostStatus::PendingApproval)
+        ->and($post->approval_requested_by)->toBe($this->publisher->id);
 })->with([
     'from url' => [AttachMediaFromUrlTool::class],
     'from upload' => [AttachMediaFromUploadTool::class],
@@ -153,7 +148,11 @@ test('media attached to a request that was just approved sends it back for appro
     ])->sole();
     $stale = Post::query()->findOrFail($request->id);
 
-    ApprovePost::execute($request, $this->owner);
+    ApprovePost::execute($request, $this->owner, $request->review_revision, postApprovalChecks());
+    UpdatePost::execute($this->workspace, $request->fresh(), [
+        'status' => 'scheduled',
+        'scheduled_at' => now()->addDays(2)->toIso8601String(),
+    ], $this->owner);
 
     AppendPostMedia::execute($stale, attachMediaApprovalItems($this), $this->requester);
 

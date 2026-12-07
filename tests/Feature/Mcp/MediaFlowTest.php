@@ -115,7 +115,7 @@ test('an agent uploads a file through the signed url, schedules an x post with i
     $post = Post::query()->sole();
     $item = data_get($post->media, '0');
 
-    expect($post->status)->toBe(PostStatus::Scheduled)
+    expect($post->status)->toBe(PostStatus::PendingApproval)
         ->and(data_get($item, 'meta.alt_text'))->toBe('A single pixel')
         ->and(Media::query()->sole()->post_id)->toBe($post->id)
         ->and(Storage::exists(data_get($item, 'path')))->toBeTrue();

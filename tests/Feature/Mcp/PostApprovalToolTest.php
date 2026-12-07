@@ -65,11 +65,11 @@ test('members who need approval cannot use the approval tools', function () {
 
     TryPostServer::actingAs($this->requester)
         ->tool(ApprovePostTool::class, ['post_id' => $request->id])
-        ->assertHasErrors([__('posts.approvals.errors.human_review_required')]);
+        ->assertHasErrors(['This action is unauthorized.']);
 
     TryPostServer::actingAs($this->requester)
         ->tool(RejectPostTool::class, ['post_id' => $request->id])
-        ->assertHasErrors([__('posts.approvals.errors.human_review_required')]);
+        ->assertHasErrors(['This action is unauthorized.']);
 
     expect($request->fresh()->status)->toBe(PostStatus::PendingApproval);
 });
@@ -103,11 +103,11 @@ test('the approval tools do not reach posts of another workspace', function () {
 
     TryPostServer::actingAs($this->owner)
         ->tool(ApprovePostTool::class, ['post_id' => $foreign->id])
-        ->assertHasErrors([__('posts.approvals.errors.human_review_required')]);
+        ->assertHasErrors(['Post not found.']);
 
     TryPostServer::actingAs($this->owner)
         ->tool(RejectPostTool::class, ['post_id' => $foreign->id])
-        ->assertHasErrors([__('posts.approvals.errors.human_review_required')]);
+        ->assertHasErrors(['Post not found.']);
 
     expect($foreign->fresh()->status)->toBe(PostStatus::PendingApproval);
 });

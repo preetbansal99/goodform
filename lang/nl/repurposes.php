@@ -127,6 +127,7 @@ return [
         'statuses' => [
             'pending' => 'In wachtrij',
             'processing' => 'Bezig',
+            'pending_approval' => 'Wacht op goedkeuring',
             'published' => 'Gerepliceerd',
             'drafted' => 'Concept',
             'skipped' => 'Overgeslagen',

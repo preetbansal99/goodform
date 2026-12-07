@@ -171,6 +171,10 @@ class ProcessRepurposeItem implements ShouldBeUnique, ShouldQueue
 
         if ($pending->isNotEmpty()) {
             NotifyApprovalRequested::execute($pending, $requester);
+
+            $this->item->update(['status' => ItemStatus::PendingApproval, 'reason' => null, 'error' => null]);
+
+            return;
         }
 
         $this->item->update(['status' => ItemStatus::Published, 'reason' => null, 'error' => null]);

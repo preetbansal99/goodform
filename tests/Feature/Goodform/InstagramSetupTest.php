@@ -8,6 +8,7 @@ use App\Models\Workspace;
 use App\Services\Social\ConnectionVerifier;
 use App\Services\Social\Meta\InstagramUnifiedLogin;
 use App\Socialite\InstagramProvider;
+use App\Support\GoodformMacPilot;
 use Illuminate\Support\Facades\Http;
 use Inertia\Testing\AssertableInertia as Assert;
 use Laravel\Socialite\Facades\Socialite;
@@ -177,7 +178,10 @@ test('Unified Login returns through the Mac session and connects the selected In
     $this->app['auth']->forgetGuards();
     $return = $callback.'?'.http_build_query(['code' => 'one-time-test-code', 'state' => $query['state']]);
     $this->withCookie($cookie, $browserSession)->get($return)
-        ->assertOk()->assertSee('goodform://return/social')->assertDontSee('one-time-test-code');
+        ->assertOk()
+        ->assertSee('goodform://return/social')
+        ->assertDontSee('http-equiv="refresh"', false)
+        ->assertDontSee('one-time-test-code');
     $this->actingAs($this->owner)->withCookie($cookie, $browserSession)->get($resume, $desktop)
         ->assertRedirect(route('app.workspace.channels'));
     Http::assertNothingSent();
@@ -204,13 +208,16 @@ test('a Unified Login authorization cannot be exchanged after switching workspac
     ]])->save();
     $base = 'http://127.0.0.1:8946';
     $callback = $base.route('app.social.instagram.callback', absolute: false);
-    $destination = $this->actingAs($this->owner)->get($base.route('app.social.instagram.connect', absolute: false))
+    $cookie = config('session.cookie');
+    $session = str_repeat('w', 40);
+    $destination = $this->actingAs($this->owner)->withCookie($cookie, $session)
+        ->get($base.route('app.social.instagram.connect', absolute: false))
         ->assertRedirect()->headers->get('Location');
     parse_str((string) parse_url($destination, PHP_URL_QUERY), $query);
     $other = Workspace::factory()->create(['account_id' => $this->owner->account_id, 'user_id' => $this->owner->id]);
     $this->owner->update(['current_workspace_id' => $other->id]);
 
-    $this->actingAs($this->owner->fresh())->get($callback.'?'.http_build_query([
+    $this->actingAs($this->owner->fresh())->withCookie($cookie, $session)->get($callback.'?'.http_build_query([
         'state' => $query['state'],
         'code' => 'must-not-be-exchanged',
     ]))->assertRedirect($base.route('app.social.connect.show', Platform::Instagram, absolute: false));
@@ -218,4 +225,219 @@ test('a Unified Login authorization cannot be exchanged after switching workspac
     Http::assertNothingSent();
     expect($this->workspace->socialAccounts()->exists())->toBeFalse()
         ->and($other->socialAccounts()->exists())->toBeFalse();
+});
+
+test('partial or empty workspace Instagram credentials are rejected before calling Socialite', function () {
+    $this->workspace->forceFill([
+        'goodform_instagram_credentials' => ['client_id' => '1234567890', 'client_secret' => ''],
+        'goodform_instagram_unified_credentials' => ['client_id' => '4191', 'client_secret' => 'test-unified-secret', 'config_id' => ''],
+    ])->save();
+
+    $workspace = $this->workspace->fresh();
+
+    expect(GoodformMacPilot::instagramConfigured($workspace))->toBeFalse()
+        ->and(GoodformMacPilot::instagramUnifiedConfigured($workspace))->toBeFalse();
+
+    $base = 'http://127.0.0.1:8946';
+    Socialite::shouldReceive('driver')->never();
+    Socialite::shouldReceive('buildProvider')->never();
+
+    $this->actingAs($this->owner)
+        ->get($base.route('app.social.instagram.connect', absolute: false))
+        ->assertRedirect($base.route('app.social.connect.show', Platform::Instagram, absolute: false));
+});
+
+test('Unified Login from a standard browser returns via meta refresh and enforces session, workspace, and user-agent isolation', function () {
+    $credentials = ['client_id' => '4191', 'client_secret' => 'test-unified-secret', 'config_id' => '5161'];
+    $this->workspace->forceFill(['goodform_instagram_unified_credentials' => $credentials])->save();
+    $base = 'http://127.0.0.1:8946';
+    $start = $base.route('app.social.instagram.connect', absolute: false);
+    $callback = $base.route('app.social.instagram.callback', absolute: false);
+    $finish = $base.route('app.social.connect.show', Platform::Instagram, absolute: false);
+    $resume = $base.route('goodform.desktop.social.resume', absolute: false);
+    $cookie = config('session.cookie');
+    $initiatorSession = str_repeat('c', 40);
+    $otherSession = str_repeat('d', 40);
+    $browser = ['User-Agent' => 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)'];
+    $desktop = ['User-Agent' => 'Mozilla/5.0 GoodformMac/0.1'];
+    $graph = InstagramUnifiedLogin::graphUrl();
+    $token = 'browser-unified-access-token';
+
+    Http::fake([
+        "{$graph}/oauth/access_token*" => Http::response(['access_token' => $token]),
+        "{$graph}/debug_token*" => Http::response(['data' => [
+            'app_id' => $credentials['client_id'],
+            'is_valid' => true,
+            'expires_at' => 0,
+            'scopes' => ['instagram_basic', 'instagram_content_publish'],
+        ]]),
+        "{$graph}/me?*" => Http::response(['client_business_id' => '4009']),
+        "{$graph}/me/assigned_instagram_accounts*" => Http::response(['data' => [
+            ['id' => '5010', 'username' => 'browser_brand'],
+        ]]),
+        "{$graph}/5010?*" => Http::response(['id' => '5010']),
+    ]);
+
+    // 1. Standard browser starts Unified Login -> UA mismatch on resume is rejected.
+    $authorization = $this->actingAs($this->owner)->withCookie($cookie, $initiatorSession)
+        ->get($start, $browser)->assertRedirect()->headers->get('Location');
+    parse_str((string) parse_url($authorization, PHP_URL_QUERY), $query);
+
+    $this->app['auth']->forgetGuards();
+    $return = $callback.'?'.http_build_query(['code' => 'browser-code-1', 'state' => $query['state']]);
+    $this->withCookie($cookie, $otherSession)->get($return, $browser)
+        ->assertOk()
+        ->assertSee('<meta http-equiv="refresh" content="0;url='.$resume.'">', false)
+        ->assertSee('href="'.$resume.'"', false)
+        ->assertDontSee('browser-code-1');
+    Http::assertNothingSent();
+
+    // Another session cannot resume it.
+    $this->actingAs($this->owner)->withCookie($cookie, $otherSession)->get($resume, $browser)
+        ->assertRedirect(route('app.workspace.channels'));
+    // A GoodformMac/ UA cannot resume a standard-browser handoff even in the initiator session.
+    $this->withCookie($cookie, $initiatorSession)->get($resume, $desktop)
+        ->assertRedirect(route('app.workspace.channels'));
+
+    // 2. Fresh standard-browser attempt -> workspace mismatch on resume is rejected.
+    $authorization = $this->actingAs($this->owner)->withCookie($cookie, $initiatorSession)
+        ->get($start, $browser)->assertRedirect()->headers->get('Location');
+    parse_str((string) parse_url($authorization, PHP_URL_QUERY), $query);
+    $this->app['auth']->forgetGuards();
+    $this->withCookie($cookie, $otherSession)->get($callback.'?'.http_build_query(['code' => 'browser-code-2', 'state' => $query['state']]), $browser)
+        ->assertOk();
+
+    $otherWorkspace = Workspace::factory()->create(['account_id' => $this->owner->account_id, 'user_id' => $this->owner->id]);
+    $this->owner->update(['current_workspace_id' => $otherWorkspace->id]);
+    $this->actingAs($this->owner->fresh())->withCookie($cookie, $initiatorSession)->get($resume, $browser)
+        ->assertRedirect(route('app.workspace.channels'));
+    $this->owner->update(['current_workspace_id' => $this->workspace->id]);
+
+    // 3. Fresh standard-browser attempt -> matching session + workspace + UA resumes and connects.
+    $authorization = $this->actingAs($this->owner->fresh())->withCookie($cookie, $initiatorSession)
+        ->get($start, $browser)->assertRedirect()->headers->get('Location');
+    parse_str((string) parse_url($authorization, PHP_URL_QUERY), $query);
+    $this->app['auth']->forgetGuards();
+    $return = $callback.'?'.http_build_query(['code' => 'browser-code-3', 'state' => $query['state']]);
+    $this->withCookie($cookie, $otherSession)->get($return, $browser)->assertOk();
+
+    $this->actingAs($this->owner->fresh())->withCookie($cookie, $initiatorSession)->get($resume, $browser)
+        ->assertRedirect($return);
+    $this->get($return, $browser)->assertRedirect($finish);
+    $this->get($finish, $browser)->assertOk()->assertDontSee($token)
+        ->assertInertia(fn (Assert $page) => $page->where('state', 'select')->has('identities', 1));
+    finishSocialConnect(Platform::Instagram, ['instagram:5010'])->assertRedirect();
+
+    expect($this->workspace->socialAccounts()->sole()->username)->toBe('browser_brand');
+});
+
+test('GOODFORM_PUBLIC_URL config override accepts valid https URLs, trims trailing slashes, and rejects invalid URLs', function () {
+    $loadConfig = function (?string $value): array {
+        $prevEnv = getenv('GOODFORM_PUBLIC_URL');
+        $prevServer = $_SERVER['GOODFORM_PUBLIC_URL'] ?? null;
+        $prevEnvArr = $_ENV['GOODFORM_PUBLIC_URL'] ?? null;
+
+        if ($value === null) {
+            putenv('GOODFORM_PUBLIC_URL');
+            unset($_ENV['GOODFORM_PUBLIC_URL'], $_SERVER['GOODFORM_PUBLIC_URL']);
+        } else {
+            putenv("GOODFORM_PUBLIC_URL={$value}");
+            $_ENV['GOODFORM_PUBLIC_URL'] = $_SERVER['GOODFORM_PUBLIC_URL'] = $value;
+        }
+
+        try {
+            return require config_path('goodform_pilot.php');
+        } finally {
+            putenv($prevEnv === false ? 'GOODFORM_PUBLIC_URL' : "GOODFORM_PUBLIC_URL={$prevEnv}");
+            if ($prevEnvArr === null) {
+                unset($_ENV['GOODFORM_PUBLIC_URL']);
+            } else {
+                $_ENV['GOODFORM_PUBLIC_URL'] = $prevEnvArr;
+            }
+            if ($prevServer === null) {
+                unset($_SERVER['GOODFORM_PUBLIC_URL']);
+            } else {
+                $_SERVER['GOODFORM_PUBLIC_URL'] = $prevServer;
+            }
+        }
+    };
+
+    expect($loadConfig(null))
+        ->toMatchArray([
+            'public_url' => null,
+            'instagram_unified_redirect' => 'https://127.0.0.1:8947/accounts/instagram/callback',
+        ])
+        ->and($loadConfig('https://pilot.goodform.test///'))
+        ->toMatchArray([
+            'public_url' => 'https://pilot.goodform.test',
+            'instagram_unified_redirect' => 'https://pilot.goodform.test/accounts/instagram/callback',
+        ])
+        ->and($loadConfig('http://insecure.goodform.test'))
+        ->toMatchArray([
+            'public_url' => null,
+            'instagram_unified_redirect' => 'https://127.0.0.1:8947/accounts/instagram/callback',
+        ])
+        ->and($loadConfig('not-a-url'))
+        ->toMatchArray([
+            'public_url' => null,
+            'instagram_unified_redirect' => 'https://127.0.0.1:8947/accounts/instagram/callback',
+        ]);
+});
+
+test('public tunnel callback routing hands off Unified Login to the local session for both GoodformMac and standard browsers', function () {
+    $credentials = ['client_id' => '4191', 'client_secret' => 'test-unified-secret', 'config_id' => '5161'];
+    $this->workspace->forceFill(['goodform_instagram_unified_credentials' => $credentials])->save();
+
+    $publicUrl = 'https://tunnel.goodform.test';
+    config([
+        'goodform_pilot.public_url' => $publicUrl,
+        'goodform_pilot.instagram_unified_redirect' => $publicUrl.'/accounts/instagram/callback',
+    ]);
+
+    $base = 'http://127.0.0.1:8946';
+    $start = $base.route('app.social.instagram.connect', absolute: false);
+    $tunnelCallback = $publicUrl.route('app.social.instagram.callback', absolute: false);
+    $resume = $base.route('goodform.desktop.social.resume', absolute: false);
+    $cookie = config('session.cookie');
+    $browserSession = str_repeat('e', 40);
+    $macSession = str_repeat('f', 40);
+    $browser = ['User-Agent' => 'Mozilla/5.0'];
+    $desktop = ['User-Agent' => 'Mozilla/5.0 GoodformMac/0.1'];
+
+    // Standard browser initiates locally -> callback arrives over public tunnel from non-loopback IP.
+    $authorization = $this->actingAs($this->owner)->withCookie($cookie, $browserSession)
+        ->get($start, $browser)->assertRedirect()->headers->get('Location');
+    parse_str((string) parse_url($authorization, PHP_URL_QUERY), $query);
+    expect($query['redirect_uri'])->toBe($tunnelCallback);
+
+    $this->app['auth']->forgetGuards();
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.10'])
+        ->get($tunnelCallback.'?'.http_build_query(['code' => 'tunnel-code-1', 'state' => $query['state']]), $browser)
+        ->assertOk()
+        ->assertSee('<meta http-equiv="refresh" content="0;url='.$resume.'">', false)
+        ->assertDontSee('tunnel-code-1');
+
+    // Wrong host on public callback does not intercept and redirects to login.
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.10'])
+        ->get('https://wrong-host.test/accounts/instagram/callback?'.http_build_query(['code' => 'x', 'state' => $query['state']]), $browser)
+        ->assertRedirect(route('login'));
+
+    // GoodformMac/ initiates locally -> callback arrives over public tunnel -> returns goodform://return/social.
+    $this->withServerVariables(['REMOTE_ADDR' => '127.0.0.1']);
+    $authorization = $this->actingAs($this->owner)->withCookie($cookie, $macSession)
+        ->get($start, $desktop)->assertRedirect()->headers->get('Location');
+    parse_str((string) parse_url($authorization, PHP_URL_QUERY), $query);
+
+    $this->app['auth']->forgetGuards();
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.10'])
+        ->get($tunnelCallback.'?'.http_build_query(['code' => 'tunnel-code-2', 'state' => $query['state']]), $browser)
+        ->assertOk()
+        ->assertSee('goodform://return/social')
+        ->assertDontSee('http-equiv="refresh"', false)
+        ->assertDontSee('tunnel-code-2');
+
+    $this->withServerVariables(['REMOTE_ADDR' => '127.0.0.1']);
+    $this->actingAs($this->owner)->withCookie($cookie, $macSession)->get($resume, $desktop)
+        ->assertRedirect($base.route('app.social.instagram.callback', absolute: false).'?'.http_build_query(['code' => 'tunnel-code-2', 'state' => $query['state']]));
+    Http::assertNothingSent();
 });

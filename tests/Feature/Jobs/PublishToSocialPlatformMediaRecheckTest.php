@@ -27,13 +27,14 @@ beforeEach(function () {
     $this->user = User::factory()->create();
     $this->workspace = Workspace::factory()->create(['user_id' => $this->user->id]);
     $this->account = SocialAccount::factory()->instagram()->create(['workspace_id' => $this->workspace->id]);
-    $this->post = Post::factory()->forAccount($this->account, ContentType::InstagramFeed)->scheduled()->create([
+    $this->post = Post::factory()->forAccount($this->account, ContentType::InstagramFeed)->publishing()->create([
         'user_id' => $this->user->id,
     ]);
     $this->media = Media::factory()->stored()->ownedByPost($this->post)->create([
         'meta' => ['width' => 1080, 'height' => 1350],
     ]);
     $this->post->update(['media' => [MediaItem::fromMedia($this->media)->toArray()]]);
+    approveRevision($this->post);
 });
 
 test('a scheduled instagram feed image that became too wide fails without calling instagram', function () {
@@ -92,6 +93,7 @@ test('a resume of a publish the provider already accepted is not rechecked', fun
 test('a too-wide image fails the recheck even with a legacy aspect ratio', function (string $legacyRatio) {
     $this->media->update(['meta' => ['width' => 2000, 'height' => 1000]]);
     $this->post->update(['meta' => ['aspect_ratio' => $legacyRatio]]);
+    approveRevision($this->post);
 
     $publisher = Mockery::mock(InstagramPublisher::class);
     $publisher->shouldNotReceive('publish');

@@ -81,6 +81,7 @@ return [
             'stale_idea_order' => 'ページを読み込んでからアイデアが変更されました。更新してもう一度お試しください。',
             'move_failed' => 'アイデアを移動できませんでした。再読み込みしてもう一度お試しください。',
             'generate_failed' => 'アイデアを生成できませんでした。もう一度お試しください。',
+            'chatgpt_connect' => 'アイデアを生成するには、Brain Studio で ChatGPT を接続してください。',
         ],
     ],
     'templates' => [

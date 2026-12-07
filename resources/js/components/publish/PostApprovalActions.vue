@@ -31,14 +31,27 @@ import {
     usePostCardReload,
 } from '@/composables/usePostCardActions';
 import { useWorkspaceAbilities } from '@/composables/useWorkspaceAbilities';
-import { blank } from '@/lib/helpers';
+import { blank, filled } from '@/lib/helpers';
 import { postPollResults } from '@/lib/poll';
 import { postThreadOf } from '@/lib/postThread';
+import {
+    isBlankThreadReply,
+    repliesAreComments,
+    threadRepliesOf,
+} from '@/lib/threadReplies';
+import type { InstagramAudio } from '@/types/instagram';
 import type { MediaItem } from '@/types/media';
 import type { PostCard } from '@/types/publish';
 import type { ThreadPost } from '@/types/thread-reply';
 
 type ReviewDecision = 'approve' | 'reject';
+
+type PublishingDetail = {
+    key: string;
+    labelKey: string;
+    valueKey?: string;
+    value?: string;
+};
 
 const checksToConfirm = ['evidence', 'voice', 'rights'] as const;
 type ReviewCheck = (typeof checksToConfirm)[number];
@@ -113,6 +126,185 @@ const reviewPosts = computed((): ThreadPost[] => {
             pollTestSuffix: '',
         },
     ];
+});
+
+const audioSummary = (audio: unknown): string | null => {
+    if (!audio || typeof audio !== 'object' || Array.isArray(audio)) {
+        return null;
+    }
+
+    const record = audio as Partial<InstagramAudio>;
+    const title =
+        typeof record.title === 'string' && filled(record.title)
+            ? record.title.trim()
+            : null;
+    const artist =
+        typeof record.artist === 'string' && filled(record.artist)
+            ? record.artist.trim()
+            : null;
+    const id =
+        typeof record.id === 'string' && filled(record.id)
+            ? record.id.trim()
+            : null;
+
+    if (title && artist) {
+        return `${title} — ${artist}`;
+    }
+
+    return title ?? artist ?? id;
+};
+
+const trialGraduationKey = (value: unknown): string | null => {
+    if (value === 'SS_PERFORMANCE') {
+        return 'posts.form.instagram.trial_reel.auto';
+    }
+
+    if (value === 'MANUAL') {
+        return 'posts.form.instagram.trial_reel.manual';
+    }
+
+    return null;
+};
+
+const publishingDetails = computed((): PublishingDetail[] => {
+    const target = review.value?.post;
+
+    if (!target) {
+        return [];
+    }
+
+    const meta = target.meta ?? {};
+    const replies = threadRepliesOf(meta).filter(
+        (reply) => !isBlankThreadReply(reply),
+    );
+    const allMedia = [
+        ...(target.media ?? []),
+        ...replies.flatMap((reply) => reply.media ?? []),
+    ];
+    const details: PublishingDetail[] = [];
+
+    const collaborators = Array.isArray(meta.collaborators)
+        ? meta.collaborators
+              .filter((handle): handle is string => typeof handle === 'string')
+              .map((handle) => handle.trim().replace(/^@+/, ''))
+              .filter((handle) => filled(handle))
+              .map((handle) => `@${handle}`)
+        : [];
+
+    if (collaborators.length > 0) {
+        details.push({
+            key: 'collaborators',
+            labelKey: 'posts.form.instagram.collaborators.label',
+            value: collaborators.join(', '),
+        });
+    }
+
+    const audio = audioSummary(meta.audio);
+
+    if (audio) {
+        details.push({
+            key: 'audio',
+            labelKey: 'posts.form.instagram.music.label',
+            value: audio,
+        });
+    }
+
+    const trialKey = trialGraduationKey(meta.trial_graduation);
+
+    if (trialKey) {
+        details.push({
+            key: 'trial_graduation',
+            labelKey: 'posts.form.instagram.trial_reel.label',
+            valueKey: trialKey,
+        });
+    }
+
+    if (meta.is_ai_generated === true) {
+        details.push({
+            key: 'is_ai_generated',
+            labelKey: 'posts.form.ai_generated.label',
+            valueKey: 'posts.approvals.review.yes',
+        });
+    }
+
+    if (typeof meta.share_to_feed === 'boolean') {
+        details.push({
+            key: 'share_to_feed',
+            labelKey: 'posts.form.instagram.share_to_feed',
+            valueKey: meta.share_to_feed
+                ? 'posts.approvals.review.yes'
+                : 'posts.approvals.review.no',
+        });
+    }
+
+    const userTags = Array.from(
+        new Set(
+            allMedia.flatMap((item) =>
+                (item.meta?.user_tags ?? [])
+                    .map((tag) =>
+                        typeof tag?.username === 'string'
+                            ? tag.username.trim().replace(/^@+/, '')
+                            : '',
+                    )
+                    .filter((username) => filled(username))
+                    .map((username) => `@${username}`),
+            ),
+        ),
+    );
+
+    if (userTags.length > 0) {
+        details.push({
+            key: 'user_tags',
+            labelKey: 'posts.approvals.review.user_tags',
+            value: userTags.join(', '),
+        });
+    }
+
+    const altTexts = allMedia.flatMap((item, index) => {
+        const alt =
+            typeof item.meta?.alt_text === 'string'
+                ? item.meta.alt_text.trim()
+                : '';
+
+        if (!filled(alt)) {
+            return [];
+        }
+
+        return [allMedia.length > 1 ? `#${index + 1}: ${alt}` : alt];
+    });
+
+    if (altTexts.length > 0) {
+        details.push({
+            key: 'alt_text',
+            labelKey: 'posts.approvals.review.alt_text',
+            value: altTexts.join(' · '),
+        });
+    }
+
+    if (replies.length > 0) {
+        const isComment =
+            filled(target.platform) && repliesAreComments(target.platform);
+        const texts = replies
+            .map((reply) =>
+                typeof reply.text === 'string' ? reply.text.trim() : '',
+            )
+            .filter((text) => filled(text));
+        const textSummary = texts.join(' / ');
+
+        details.push({
+            key: 'thread_replies',
+            labelKey: isComment
+                ? 'posts.approvals.review.first_comment'
+                : 'posts.approvals.review.thread_replies',
+            value: isComment
+                ? textSummary || String(replies.length)
+                : textSummary
+                  ? `${replies.length} · ${textSummary}`
+                  : String(replies.length),
+        });
+    }
+
+    return details;
 });
 
 const startReview = (decision: ReviewDecision): void => {
@@ -325,6 +517,36 @@ const revertRequest = (): void => {
                             :test-id="`post-review-poll-${testKey}-${index}`"
                         />
                     </div>
+                </div>
+
+                <div
+                    v-if="publishingDetails.length > 0"
+                    class="space-y-2 rounded-lg border border-border px-4 py-3"
+                    :data-testid="`post-review-details-${testKey}`"
+                >
+                    <p class="text-xs font-medium text-muted-foreground">
+                        {{ $t('posts.approvals.review.publishing_details') }}
+                    </p>
+                    <dl class="space-y-1.5 text-xs">
+                        <div
+                            v-for="detail in publishingDetails"
+                            :key="detail.key"
+                            class="flex items-baseline justify-between gap-4"
+                        >
+                            <dt class="shrink-0 text-muted-foreground">
+                                {{ $t(detail.labelKey) }}
+                            </dt>
+                            <dd
+                                class="min-w-0 text-end break-words text-foreground"
+                            >
+                                {{
+                                    detail.valueKey
+                                        ? $t(detail.valueKey)
+                                        : detail.value
+                                }}
+                            </dd>
+                        </div>
+                    </dl>
                 </div>
 
                 <div v-if="isApproving" class="space-y-3">

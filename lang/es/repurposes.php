@@ -127,6 +127,7 @@ return [
         'statuses' => [
             'pending' => 'En cola',
             'processing' => 'Procesando',
+            'pending_approval' => 'Pendiente de aprobación',
             'published' => 'Replicado',
             'drafted' => 'Borrador',
             'skipped' => 'Omitido',

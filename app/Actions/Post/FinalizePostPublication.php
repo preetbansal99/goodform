@@ -6,12 +6,14 @@ namespace App\Actions\Post;
 
 use App\Enums\Notification\Type;
 use App\Enums\Post\Status as PostStatus;
+use App\Enums\Repurpose\ItemStatus;
 use App\Jobs\PostHog\TrackPostFailed;
 use App\Jobs\PostHog\TrackPostPublished;
 use App\Jobs\SendNotification;
 use App\Mail\PostPublished;
 use App\Mail\PostPublishFailed;
 use App\Models\Post;
+use App\Models\RepurposeItem;
 use App\Models\User;
 use App\Services\PostHogService;
 use Illuminate\Support\Facades\DB;
@@ -56,6 +58,22 @@ class FinalizePostPublication
 
             if ($successful) {
                 $post->markAsPublished();
+
+                if ($post->repurpose_item_id !== null) {
+                    $item = RepurposeItem::query()
+                        ->whereKey($post->repurpose_item_id)
+                        ->lockForUpdate()
+                        ->first();
+
+                    if (
+                        $item !== null
+                        && ! $item->status->isTerminal()
+                        && $item->posts()->exists()
+                        && ! $item->posts()->where('status', '!=', PostStatus::Published)->exists()
+                    ) {
+                        $item->update(['status' => ItemStatus::Published, 'reason' => null, 'error' => null]);
+                    }
+                }
             } else {
                 $post->markAsFailed();
             }

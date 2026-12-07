@@ -352,8 +352,8 @@ test('a non-approver is denied on the web and directed to human review through M
     $post = approvalsParityPending($this->workspace, $this->member, $this->account);
     $this->actingAs($this->member)->put(route('app.posts.approve', $post), postApprovalPayload($post))->assertForbidden();
 
-    TryPostServer::actingAs($this->member)->tool(ApprovePostTool::class, ['post_id' => $post->id])->assertHasErrors([__('posts.approvals.errors.human_review_required')]);
-    TryPostServer::actingAs($this->member)->tool(RejectPostTool::class, ['post_id' => $post->id])->assertHasErrors([__('posts.approvals.errors.human_review_required')]);
+    TryPostServer::actingAs($this->member)->tool(ApprovePostTool::class, ['post_id' => $post->id])->assertHasErrors(['This action is unauthorized.']);
+    TryPostServer::actingAs($this->member)->tool(RejectPostTool::class, ['post_id' => $post->id])->assertHasErrors(['This action is unauthorized.']);
 });
 
 test('a requester gets not found on web, mcp read and mcp write for another member request', function () {

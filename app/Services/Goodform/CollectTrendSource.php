@@ -9,6 +9,8 @@ use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
+use SimpleXMLElement;
+use Throwable;
 use UnexpectedValueException;
 
 final class CollectTrendSource
@@ -17,16 +19,29 @@ final class CollectTrendSource
 
     private const int RESPONSE_LIMIT = 2_000_000;
 
+    private const string ATOM_NAMESPACE = 'http://www.w3.org/2005/Atom';
+
+    private const string YOUTUBE_NAMESPACE = 'http://www.youtube.com/xml/schemas/2015';
+
+    private const string MEDIA_NAMESPACE = 'http://search.yahoo.com/mrss/';
+
     /**
      * @return array{items: list<array{id: string, title: string, url: string, category: string, metrics: array<string, int>}>, partial: bool}
      */
     public function execute(TrendSource $source, CarbonImmutable $observedAt): array
     {
+        if ($source === TrendSource::YouTube && $source->usesYouTubeRss()) {
+            return $this->collectYouTubeRss();
+        }
+
         $body = $this->readJson($this->request($source));
         $listing = match ($source) {
             TrendSource::Reddit => data_get($body, 'data.children'),
             TrendSource::YouTube => data_get($body, 'items'),
-            TrendSource::Twitch, TrendSource::Kick, TrendSource::X => data_get($body, 'data'),
+            TrendSource::Twitch => $source->usesTwitchPublicFallback()
+                ? $this->twitchGqlListing($body)
+                : data_get($body, 'data'),
+            TrendSource::Kick, TrendSource::X => data_get($body, 'data'),
         };
 
         if (! is_array($listing) || ! array_is_list($listing)) {
@@ -99,10 +114,17 @@ final class CollectTrendSource
                     'regionCode' => config('goodform_trends.youtube.region'),
                     'maxResults' => self::LIMIT,
                 ]),
-            TrendSource::Twitch => $http
-                ->withToken(config('goodform_trends.twitch.access_token'))
-                ->withHeader('Client-Id', config('goodform_trends.twitch.client_id'))
-                ->get(config('goodform_trends.twitch.api').'/streams', ['first' => self::LIMIT, 'type' => 'live']),
+            TrendSource::Twitch => $source->usesTwitchPublicFallback()
+                ? $http
+                    ->withHeader('Client-Id', (string) config('goodform_trends.twitch.gql_client_id'))
+                    ->post(config('goodform_trends.twitch.gql_api'), [
+                        'query' => 'query($first: Int!) { streams(first: $first) { edges { node { id title viewersCount broadcaster { login displayName } game { displayName name } } } } }',
+                        'variables' => ['first' => self::LIMIT],
+                    ])
+                : $http
+                    ->withToken(config('goodform_trends.twitch.access_token'))
+                    ->withHeader('Client-Id', config('goodform_trends.twitch.client_id'))
+                    ->get(config('goodform_trends.twitch.api').'/streams', ['first' => self::LIMIT, 'type' => 'live']),
             TrendSource::Kick => $http
                 ->withToken(config('goodform_trends.kick.access_token'))
                 ->get(config('goodform_trends.kick.api').'/livestreams', ['limit' => self::LIMIT]),
@@ -153,6 +175,17 @@ final class CollectTrendSource
     /** @return array<string, mixed> */
     private function readJson(Response $response): array
     {
+        $decoded = json_decode($this->readBody($response), true, 32, JSON_THROW_ON_ERROR);
+
+        if (! is_array($decoded)) {
+            throw new UnexpectedValueException('Expected a JSON object.');
+        }
+
+        return $decoded;
+    }
+
+    private function readBody(Response $response): string
+    {
         $stream = $response->toPsrResponse()->getBody();
 
         try {
@@ -179,16 +212,167 @@ final class CollectTrendSource
                 throw new UnexpectedValueException('Trend response exceeds collection bounds.');
             }
 
-            $decoded = json_decode($raw, true, 32, JSON_THROW_ON_ERROR);
-
-            if (! is_array($decoded)) {
-                throw new UnexpectedValueException('Expected a JSON object.');
-            }
-
-            return $decoded;
+            return $raw;
         } finally {
             $stream->close();
         }
+    }
+
+    /**
+     * @return array{items: list<array{id: string, title: string, url: string, category: string, metrics: array<string, int>}>, partial: bool}
+     */
+    private function collectYouTubeRss(): array
+    {
+        $feedUrl = (string) config('goodform_trends.youtube.feed_url');
+        $items = [];
+        $partial = false;
+        $succeeded = 0;
+        $failed = 0;
+        $lastError = null;
+
+        foreach (TrendSource::YouTube->youtubeChannels() as $channelId) {
+            try {
+                $response = $this->http()
+                    ->accept('application/atom+xml, application/xml, text/xml')
+                    ->get($feedUrl, ['channel_id' => $channelId]);
+
+                $document = $this->parseYouTubeAtom($this->readBody($response));
+                $succeeded++;
+            } catch (Throwable $exception) {
+                $failed++;
+                $partial = true;
+                $lastError = $exception;
+
+                continue;
+            }
+
+            $feed = $document->children(self::ATOM_NAMESPACE);
+            $feedAuthor = $this->text((string) $feed->author?->name, 100);
+
+            foreach ($feed->entry ?? [] as $entry) {
+                $item = $this->youtubeAtomItem($entry, $feedAuthor);
+
+                if ($item === null) {
+                    $partial = true;
+
+                    continue;
+                }
+
+                $items[$item['id']] ??= $item;
+            }
+        }
+
+        if ($succeeded === 0 || ($items === [] && ($failed > 0 || $partial))) {
+            throw $lastError ?? new UnexpectedValueException('The trend listing did not contain usable responses.');
+        }
+
+        uasort($items, fn (array $left, array $right): int => ($right['published_at'] <=> $left['published_at']) ?: ($left['id'] <=> $right['id']));
+
+        $items = array_map(function (array $item): array {
+            unset($item['published_at']);
+
+            return $item;
+        }, array_slice($items, 0, self::LIMIT, true));
+
+        return ['items' => array_values($items), 'partial' => $partial];
+    }
+
+    private function parseYouTubeAtom(string $xml): SimpleXMLElement
+    {
+        if (preg_match('/<!(?:DOCTYPE|ENTITY)\b/i', $xml) === 1) {
+            throw new UnexpectedValueException('Unexpected XML declaration in YouTube Atom feed.');
+        }
+
+        $trimmed = ltrim(preg_replace('/^\xEF\xBB\xBF/', '', $xml) ?? $xml);
+        $previous = libxml_use_internal_errors(true);
+
+        try {
+            $document = simplexml_load_string($trimmed, SimpleXMLElement::class, LIBXML_NONET | LIBXML_NOCDATA);
+        } finally {
+            libxml_clear_errors();
+            libxml_use_internal_errors($previous);
+        }
+
+        if (! $document instanceof SimpleXMLElement || $document->getName() !== 'feed' || ! in_array(self::ATOM_NAMESPACE, $document->getNamespaces(), true)) {
+            throw new UnexpectedValueException('Expected a valid YouTube Atom feed.');
+        }
+
+        return $document;
+    }
+
+    /**
+     * @return array{id: string, title: string, url: string, category: string, metrics: array<string, int>, published_at: int}|null
+     */
+    private function youtubeAtomItem(SimpleXMLElement $entry, string $feedAuthor): ?array
+    {
+        $atom = $entry->children(self::ATOM_NAMESPACE);
+        $yt = $entry->children(self::YOUTUBE_NAMESPACE);
+        $id = $this->text((string) $yt->videoId, 100);
+        $title = $this->text((string) $atom->title);
+
+        if (preg_match('/^[A-Za-z0-9_-]{11}$/D', $id) !== 1 || blank($title)) {
+            return null;
+        }
+
+        $author = $this->text((string) $atom->author?->name, 100);
+        $timestamp = false;
+
+        foreach ([$this->text((string) $atom->published, 64), $this->text((string) $atom->updated, 64)] as $dateRaw) {
+            if ($dateRaw !== '' && ($parsed = strtotime($dateRaw)) !== false) {
+                $timestamp = $parsed;
+
+                break;
+            }
+        }
+
+        $media = $entry->children(self::MEDIA_NAMESPACE);
+        $viewsAttribute = $media->group?->community?->statistics?->attributes()?->views
+            ?? $media->group?->statistics?->attributes()?->views
+            ?? $media->statistics?->attributes()?->views;
+        $views = $viewsAttribute !== null ? $this->metric((string) $viewsAttribute) : null;
+
+        return [
+            'id' => $id,
+            'title' => $title,
+            'url' => "https://www.youtube.com/watch?v={$id}",
+            'category' => $author !== '' ? $author : $feedAuthor,
+            'metrics' => $views !== null ? ['views' => $views] : [],
+            'published_at' => $timestamp === false ? 0 : $timestamp,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $body
+     * @return list<mixed>|null
+     */
+    private function twitchGqlListing(array $body): ?array
+    {
+        $edges = data_get($body, 'data.streams.edges');
+
+        if (! is_array($edges) || ! array_is_list($edges)) {
+            return null;
+        }
+
+        return array_map(function (mixed $edge): mixed {
+            if (! is_array($edge)) {
+                return $edge;
+            }
+
+            $node = data_get($edge, 'node');
+
+            if (! is_array($node)) {
+                return [];
+            }
+
+            return [
+                'id' => data_get($node, 'id'),
+                'title' => data_get($node, 'title'),
+                'user_login' => data_get($node, 'broadcaster.login') ?? data_get($node, 'user_login'),
+                'game_name' => data_get($node, 'game.displayName') ?? data_get($node, 'game.name') ?? data_get($node, 'game_name'),
+                'viewer_count' => data_get($node, 'viewersCount') ?? data_get($node, 'viewer_count'),
+                'is_mature' => (bool) (data_get($node, 'isMature') ?? data_get($node, 'broadcaster.broadcastSettings.isMature') ?? data_get($node, 'is_mature', false)),
+            ];
+        }, $edges);
     }
 
     /** @param array<string, mixed> $row */

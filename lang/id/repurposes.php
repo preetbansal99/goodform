@@ -127,6 +127,7 @@ return [
         'statuses' => [
             'pending' => 'Dalam antrean',
             'processing' => 'Diproses',
+            'pending_approval' => 'Menunggu persetujuan',
             'published' => 'Diterbitkan ulang',
             'drafted' => 'Jadi draf',
             'skipped' => 'Dilewati',

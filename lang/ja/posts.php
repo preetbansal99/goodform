@@ -1196,6 +1196,13 @@ return [
             'request' => '承認を依頼',
             'request_hint' => 'この投稿をレビューに送ります。',
             'approved' => '承認済み',
+            'publishing_details' => '公開の詳細',
+            'yes' => 'はい',
+            'no' => 'いいえ',
+            'first_comment' => '最初のコメント',
+            'thread_replies' => 'スレッド返信',
+            'alt_text' => '代替テキスト',
+            'user_tags' => 'タグ付けされた人物',
             'checks' => [
                 'evidence' => '事実と主張を確認しました。',
                 'voice' => '読者とトーンに合う内容です。',

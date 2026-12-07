@@ -81,6 +81,7 @@ return [
             'stale_idea_order' => 'Sayfayı yüklediğinizden beri fikirler değişti. Yenileyin ve tekrar deneyin.',
             'move_failed' => 'Bu fikir taşınamadı. Sayfayı yenileyip tekrar deneyin.',
             'generate_failed' => 'Fikirler oluşturulamadı. Tekrar deneyin.',
+            'chatgpt_connect' => 'Fikir oluşturmak için Brain Studio’da ChatGPT’yi bağlayın.',
         ],
     ],
     'templates' => [

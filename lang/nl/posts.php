@@ -1196,6 +1196,13 @@ return [
             'request' => 'Goedkeuring vragen',
             'request_hint' => 'Stuur dit bericht ter beoordeling.',
             'approved' => 'Goedgekeurd',
+            'publishing_details' => 'Publicatiedetails',
+            'yes' => 'Ja',
+            'no' => 'Nee',
+            'first_comment' => 'Eerste reactie',
+            'thread_replies' => 'Thread-antwoorden',
+            'alt_text' => 'Alt-tekst',
+            'user_tags' => 'Getagde personen',
             'checks' => [
                 'evidence' => 'Ik heb de feiten en beweringen gecontroleerd.',
                 'voice' => 'Het bericht past bij de doelgroep en de toon.',

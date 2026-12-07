@@ -1196,6 +1196,13 @@ return [
             'request' => 'Chiedi approvazione',
             'request_hint' => 'Invia questo post per la revisione.',
             'approved' => 'Approvato',
+            'publishing_details' => 'Dettagli di pubblicazione',
+            'yes' => 'Sì',
+            'no' => 'No',
+            'first_comment' => 'Primo commento',
+            'thread_replies' => 'Risposte del thread',
+            'alt_text' => 'Testo alternativo',
+            'user_tags' => 'Persone taggate',
             'checks' => [
                 'evidence' => 'Ho verificato i fatti e le affermazioni.',
                 'voice' => 'Il messaggio è adatto al pubblico e al tono.',

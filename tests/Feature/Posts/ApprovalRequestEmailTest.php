@@ -91,25 +91,31 @@ test('a multi-channel request sends every approver one email per post', function
     )));
 });
 
-test('a draft or a direct publisher sends no approval email', function () {
+test('a draft or scheduling an approved post sends no approval email while a new submission emails other approvers', function () {
     $this->actingAs($this->requester)
         ->post(route('app.posts.store'), approvalEmailPayload([$this->linkedin], ['status' => 'draft', 'queue' => null]))
         ->assertSessionHasNoErrors();
 
+    $approved = approveRevision(Post::query()->findOrFail(session('created_post_ids')[0]));
+    UpdatePost::execute($this->workspace, $approved, ['status' => 'scheduled', 'queue' => 'next'], $this->publisher);
+
+    expect(approvalEmailRecipients())->toBe([]);
+
     $this->actingAs($this->publisher)
         ->post(route('app.posts.store'), approvalEmailPayload([$this->linkedin]))
         ->assertSessionHasNoErrors();
 
-    expect(approvalEmailRecipients())->toBe([]);
+    expect(approvalEmailRecipients())->toBe([$this->owner->id]);
 });
 
 test('editing a scheduled post into pending emails approvers once', function () {
     $this->actingAs($this->publisher)
-        ->post(route('app.posts.store'), approvalEmailPayload([$this->linkedin]))
+        ->post(route('app.posts.store'), approvalEmailPayload([$this->linkedin], ['status' => 'draft', 'queue' => null]))
         ->assertSessionHasNoErrors();
-    $post = Post::query()->findOrFail(session('created_post_ids')[0]);
+    $post = approveRevision(Post::query()->findOrFail(session('created_post_ids')[0]));
+    UpdatePost::execute($this->workspace, $post, ['status' => 'scheduled', 'queue' => 'next'], $this->publisher);
 
-    UpdatePost::execute($this->workspace, $post, ['status' => 'scheduled', 'queue' => 'next', 'content' => 'Edit one'], $this->requester);
+    UpdatePost::execute($this->workspace, $post->refresh(), ['status' => 'scheduled', 'queue' => 'next', 'content' => 'Edit one'], $this->requester);
     UpdatePost::execute($this->workspace, $post->refresh(), ['status' => 'scheduled', 'queue' => 'next', 'content' => 'Edit two'], $this->requester);
 
     $expected = collect([$this->owner->id, $this->publisher->id])->sort()->values()->all();

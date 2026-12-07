@@ -81,6 +81,7 @@ return [
             'stale_idea_order' => 'Las ideas cambiaron desde que cargaste la página. Actualiza e inténtalo de nuevo.',
             'move_failed' => 'No se pudo mover esta idea. Actualiza e inténtalo de nuevo.',
             'generate_failed' => 'No se pudieron generar ideas. Inténtalo de nuevo.',
+            'chatgpt_connect' => 'Conecta ChatGPT en Brain Studio para generar ideas.',
         ],
     ],
     'templates' => [

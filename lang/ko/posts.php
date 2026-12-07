@@ -1196,6 +1196,13 @@ return [
             'request' => '승인 요청',
             'request_hint' => '이 게시물을 검토에 보냅니다.',
             'approved' => '승인됨',
+            'publishing_details' => '게시 세부 정보',
+            'yes' => '예',
+            'no' => '아니요',
+            'first_comment' => '첫 번째 댓글',
+            'thread_replies' => '스레드 답글',
+            'alt_text' => '대체 텍스트',
+            'user_tags' => '태그된 사람',
             'checks' => [
                 'evidence' => '사실과 주장을 확인했습니다.',
                 'voice' => '대상 독자와 어조에 맞는 메시지입니다.',

@@ -65,6 +65,7 @@ const server = https.createServer({
         timeout: 5000,
     }, incoming => {
         if (incoming.statusCode !== 200) {
+            console.error(`Goodform Instagram return upstream status ${incoming.statusCode}`);
             incoming.resume();
             return say(response, 410, 'Open Goodform and start a new Instagram sign-in.');
         }
@@ -73,8 +74,9 @@ const server = https.createServer({
         incoming.pipe(response);
     });
 
-    upstream.on('timeout', () => upstream.destroy());
-    upstream.on('error', () => {
+    upstream.on('timeout', () => upstream.destroy(new Error('timeout')));
+    upstream.on('error', error => {
+        console.error('Goodform Instagram return upstream error:', error?.code || error?.message || 'unknown');
         if (!response.headersSent) {
             say(response, 503, 'Open Goodform and try connecting Instagram again.');
         } else {

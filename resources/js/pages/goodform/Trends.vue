@@ -8,6 +8,7 @@ import date from '@/date';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { formatNumberCompact } from '@/lib/utils';
 import { userTimezone } from '@/preferences';
+import { refresh } from '@/routes/goodform/trends';
 
 type SourceStatus =
     | 'included'
@@ -85,15 +86,24 @@ const statusClass = (status: SourceStatus): string => {
 usePoll(300_000, { only: ['snapshot'] });
 
 const checkForUpdates = (): void => {
-    router.reload({
-        only: ['snapshot'],
-        onStart: () => {
-            isChecking.value = true;
+    if (isChecking.value) {
+        return;
+    }
+
+    router.post(
+        refresh.url(),
+        {},
+        {
+            only: ['snapshot'],
+            preserveScroll: true,
+            onStart: () => {
+                isChecking.value = true;
+            },
+            onFinish: () => {
+                isChecking.value = false;
+            },
         },
-        onFinish: () => {
-            isChecking.value = false;
-        },
-    });
+    );
 };
 </script>
 

@@ -127,6 +127,7 @@ return [
         'statuses' => [
             'pending' => 'W kolejce',
             'processing' => 'Przetwarzanie',
+            'pending_approval' => 'Oczekuje na zatwierdzenie',
             'published' => 'Zreplikowano',
             'drafted' => 'Wersja robocza',
             'skipped' => 'Pominięto',

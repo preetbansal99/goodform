@@ -127,6 +127,7 @@ return [
         'statuses' => [
             'pending' => '대기 중',
             'processing' => '처리 중',
+            'pending_approval' => '승인 대기 중',
             'published' => '복제됨',
             'drafted' => '초안',
             'skipped' => '건너뜀',

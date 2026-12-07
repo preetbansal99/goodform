@@ -127,6 +127,7 @@ return [
         'statuses' => [
             'pending' => '排队中',
             'processing' => '处理中',
+            'pending_approval' => '待审批',
             'published' => '已同步',
             'drafted' => '草稿',
             'skipped' => '已跳过',

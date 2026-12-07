@@ -203,7 +203,8 @@ Route::middleware(['auth', EnsureAccountReady::class, EnsureHasWorkspace::class]
         ->whereUuid('channel')->name('goodform.instagram.history.show');
     Route::post('workspace/instagram/{channel}/history', [GoodformInstagramHistoryController::class, 'store'])
         ->whereUuid('channel')->middleware('throttle:60,1')->name('goodform.instagram.history.store');
-    Route::get('workspace/trends', GoodformTrendController::class)->name('app.goodform.trends');
+    Route::get('workspace/trends', [GoodformTrendController::class, 'index'])->name('app.goodform.trends');
+    Route::post('workspace/trends/refresh', [GoodformTrendController::class, 'refresh'])->middleware('throttle:6,1')->name('goodform.trends.refresh');
     Route::get('workspace/audience', [GoodformAudienceController::class, 'index'])->name('goodform.audience.index');
     Route::post('workspace/audience/{channel}/refresh', [GoodformAudienceController::class, 'refresh'])
         ->whereUuid('channel')->middleware('throttle:12,1')->name('goodform.audience.refresh');

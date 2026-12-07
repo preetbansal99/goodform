@@ -242,7 +242,8 @@ test('publishing a recurring post schedules exactly one next occurrence', functi
     expect(Post::count())->toBe(2)
         ->and($published->status)->toBe(PostStatus::Published)
         ->and($published->isRecurring())->toBeFalse()
-        ->and($next->status)->toBe(PostStatus::Scheduled)
+        ->and($next->status)->toBe(PostStatus::PendingApproval)
+        ->and($next->approved_revision)->toBeNull()
         ->and($next->schedule_mode)->toBe(ScheduleMode::Custom)
         ->and($next->scheduled_at->toDateTimeString())->toBe($expected)
         ->and($next->content)->toBe('A recurring caption')
@@ -395,7 +396,8 @@ test('a failed post hands its recurrence to the next occurrence', function () {
     expect($post->refresh()->status)->toBe(PostStatus::Failed)
         ->and($post->isRecurring())->toBeFalse()
         ->and(Post::count())->toBe(2)
-        ->and($next->status)->toBe(PostStatus::Scheduled)
+        ->and($next->status)->toBe(PostStatus::PendingApproval)
+        ->and($next->approved_revision)->toBeNull()
         ->and($next->scheduled_at->toDateTimeString())->toBe(now()->subMinute()->addWeek()->toDateTimeString())
         ->and($next->recurrence_remaining)->toBe(4);
 });
@@ -478,12 +480,13 @@ test('a catch-up past the remaining occurrences ends the series', function () {
 
 test('publishing now keeps the rhythm of the original time', function () {
     $scheduledAt = now()->addDays(3)->startOfMinute();
-    $post = recurringPost($this->channel, $this->user, [
+    $post = approveRevision(recurringPost($this->channel, $this->user, [
         'scheduled_at' => $scheduledAt,
         'recurrence_interval' => 1,
         'recurrence_frequency' => RecurrenceFrequency::Week,
         'recurrence_remaining' => 2,
-    ]);
+        'meta' => [],
+    ]));
 
     $this->actingAs($this->user)
         ->put(route('app.posts.schedule.update', $post), ['action' => 'publish_now'])
@@ -499,12 +502,13 @@ test('publishing now keeps the rhythm of the original time', function () {
 
 test('publishing now from any entry point keeps the rhythm of the original time', function (Closure $publishNow) {
     $scheduledAt = now()->addDays(3)->startOfMinute();
-    $post = recurringPost($this->channel, $this->user, [
+    $post = approveRevision(recurringPost($this->channel, $this->user, [
         'scheduled_at' => $scheduledAt,
         'recurrence_interval' => 1,
         'recurrence_frequency' => RecurrenceFrequency::Week,
         'recurrence_remaining' => 2,
-    ]);
+        'meta' => [],
+    ]));
 
     $publishNow($this, $post);
 
@@ -517,7 +521,7 @@ test('publishing now from any entry point keeps the rhythm of the original time'
 })->with([
     'composer' => [function ($test, Post $post): void {
         $test->actingAs($test->user)
-            ->put(route('app.posts.update', $post), ['content_type' => ContentType::LinkedInPost->value, 'status' => 'publishing', 'content' => 'Now', 'scheduled_at' => null])
+            ->put(route('app.posts.update', $post), ['content_type' => ContentType::LinkedInPost->value, 'status' => 'publishing', 'content' => $post->content, 'scheduled_at' => null])
             ->assertSessionHasNoErrors();
     }],
     'mcp' => [function ($test, Post $post): void {
@@ -663,19 +667,22 @@ test('deleting a recurring post ends the series', function () {
     expect(Post::count())->toBe(0);
 });
 
-test('occurrences of an approved series are scheduled without approval', function () {
+test('occurrences of a recurring series require their own approval', function () {
     $requester = workspaceMember($this->workspace, 'approval', ['timezone' => 'UTC']);
     $this->travelTo(CarbonImmutable::parse('2026-10-05 09:05', 'UTC'));
-    $post = recurringPost($this->channel, $requester, [
+    $post = approveRevision(recurringPost($this->channel, $requester, [
         'scheduled_at' => CarbonImmutable::parse('2026-10-05 09:00', 'UTC'),
         'recurrence_interval' => 1,
         'recurrence_frequency' => RecurrenceFrequency::Day,
         'recurrence_remaining' => 2,
-    ]);
+    ]));
 
     publishRecurringPost($post);
 
-    expect(nextOccurrence($post)->status)->toBe(PostStatus::Scheduled);
+    $next = nextOccurrence($post);
+
+    expect($next->status)->toBe(PostStatus::PendingApproval)
+        ->and($next->approved_revision)->toBeNull();
 });
 
 test('the next occurrence does not inherit the reactions of the published one', function () {

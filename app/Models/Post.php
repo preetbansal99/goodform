@@ -202,6 +202,11 @@ class Post extends Model
         return $this->belongsTo(SocialAccount::class);
     }
 
+    public function repurposeItem(): BelongsTo
+    {
+        return $this->belongsTo(RepurposeItem::class);
+    }
+
     public function analyticsPublication(): HasOne
     {
         return $this->hasOne(AnalyticsPublication::class);

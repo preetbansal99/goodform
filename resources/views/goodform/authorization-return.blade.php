@@ -3,6 +3,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    @if($autoReturn ?? false)<meta http-equiv="refresh" content="0;url={{ $returnUrl }}">@endif
     <title>Return to Goodform</title>
     <style>
         :root { color-scheme: light dark; }

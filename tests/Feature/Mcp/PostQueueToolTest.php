@@ -58,12 +58,12 @@ test('create posts with queue next queues the post', function () {
 
     $post = Post::query()->where('workspace_id', $this->workspace->id)->sole();
     expect($post->schedule_mode)->toBe(ScheduleMode::Queue)
-        ->and($post->status)->toBe(PostStatus::Scheduled)
-        ->and($post->scheduled_at)->not->toBeNull();
+        ->and($post->status)->toBe(PostStatus::PendingApproval)
+        ->and($post->scheduled_at)->toBeNull();
 });
 
 test('update post with queue next queues the post', function () {
-    $post = mcpQueueDraft($this);
+    $post = approveRevision(mcpQueueDraft($this));
 
     TryPostServer::actingAs($this->user)->tool(UpdatePostTool::class, [
         'post_id' => $post->id,
@@ -76,7 +76,7 @@ test('update post with queue next queues the post', function () {
 });
 
 test('publish post with queue top queues the post', function () {
-    $post = mcpQueueDraft($this);
+    $post = approveRevision(mcpQueueDraft($this));
 
     TryPostServer::actingAs($this->user)->tool(PublishPostTool::class, [
         'post_id' => $post->id,
@@ -90,7 +90,7 @@ test('publish post with queue top queues the post', function () {
 });
 
 test('publish post with queue next keeps the slot of an already queued post', function () {
-    $post = mcpQueueDraft($this);
+    $post = approveRevision(mcpQueueDraft($this));
     TryPostServer::actingAs($this->user)->tool(UpdatePostTool::class, [
         'post_id' => $post->id,
         'status' => 'scheduled',
@@ -111,7 +111,7 @@ test('publish post with queue next keeps the slot of an already queued post', fu
 
 test('a busy channel queue returns the queue busy error', function () {
     $this->travelBack();
-    $post = mcpQueueDraft($this);
+    $post = approveRevision(mcpQueueDraft($this));
     $lock = Cache::lock("queue:{$this->channel->id}", 10);
     expect($lock->get())->toBeTrue();
 

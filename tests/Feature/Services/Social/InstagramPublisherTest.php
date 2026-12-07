@@ -186,6 +186,7 @@ test('an instagram post live without its media id publishes without the first co
         ]],
         'error_context' => ['instagram_workflow' => ['stage' => 'final_container', 'container_id' => 'container']],
     ])->save();
+    approveRevision($this->post);
     Http::fake(['*/container?*' => Http::response(['status_code' => 'PUBLISHED'])]);
 
     (new PublishToSocialPlatform($this->post))->handle();
@@ -223,6 +224,7 @@ test('an unconfirmed instagram comment becomes an incomplete publication without
             'media_id' => 'published-media',
         ]],
     ])->save();
+    approveRevision($this->post);
 
     $comment = match ($outcome) {
         'connection' => Http::failedConnection(),
@@ -280,6 +282,7 @@ test('a redelivered job does not repeat an instagram comment write interrupted b
             'instagram_comment_pending' => true,
         ],
     ])->save();
+    approveRevision($this->post);
     Http::fake(['*/published-media/comments' => Http::response(['id' => 'duplicate-comment'])]);
 
     (new PublishToSocialPlatform($this->post))->handle();
@@ -295,7 +298,6 @@ test('manual retry refuses an unconfirmed instagram comment after an interrupted
     $this->post->forceFill([
         'status' => PostStatus::Publishing,
         'publish_status' => PublishStatus::Publishing,
-        'updated_at' => now()->subHours(2),
         'publication_updated_at' => now()->subHours(2),
         'meta' => ['thread_replies' => ['More details in the bio']],
         'error_context' => [
@@ -303,6 +305,8 @@ test('manual retry refuses an unconfirmed instagram comment after an interrupted
             PublishCheckpoint::INSTAGRAM_COMMENT_PENDING => true,
         ],
     ])->save();
+    approveRevision($this->post);
+    $this->post->forceFill(['updated_at' => now()->subHours(2)])->saveQuietly();
 
     if ($recovery === 'worker failure') {
         (new PublishToSocialPlatform($this->post))->failed(new RuntimeException('Worker timed out'));
@@ -350,6 +354,7 @@ test('manual retry refuses an unconfirmed instagram comment whose post was never
         'meta' => ['thread_replies' => ['More details in the bio']],
         'error_context' => [PublishCheckpoint::INSTAGRAM_COMMENT_PENDING => true],
     ])->save();
+    approveRevision($this->post);
 
     $this->artisan('posts:retry', ['post' => $this->post->id])
         ->expectsOutputToContain(__('posts.errors.instagram.comment_unconfirmed'))
@@ -386,6 +391,7 @@ test('manual retry uses the instagram comment checkpoint to choose the confirmat
             PublishCheckpoint::INSTAGRAM_COMMENT_PENDING => true,
         ],
     ])->save();
+    approveRevision($this->post);
     Http::fake(['*/published-media/comments' => Http::response(['id' => 'first-comment'])]);
 
     $confirmation = match ($commentAlreadyPublished) {
@@ -418,6 +424,7 @@ test('manual retry leaves a newer instagram checkpoint intact when the failure c
         'publish_status' => PublishStatus::Failed,
         'error_context' => ['category' => ErrorCategory::ContentPolicy->value],
     ])->save();
+    approveRevision($this->post);
     $newContext = [
         'category' => ErrorCategory::Timeout->value,
         PublishCheckpoint::INSTAGRAM_WORKFLOW => ['stage' => 'final_container', 'container_id' => 'new-container'],
@@ -457,6 +464,7 @@ test('an instagram comment rate limit retries the comment without republishing t
             'meta' => ['width' => 1080, 'height' => 1080],
         ]],
     ])->save();
+    approveRevision($this->post);
     Http::fake([
         '*/container?*' => Http::response(['status_code' => 'FINISHED']),
         '*/media_publish' => Http::response(['id' => 'published-media']),
@@ -507,6 +515,7 @@ test('a first comment rejected for an expired instagram token uses the refreshed
             'media_id' => 'published-media',
         ]],
     ])->save();
+    approveRevision($this->post);
 
     Http::fake([
         '*/published-media?*' => Http::response(['permalink' => 'https://www.instagram.com/p/PUBLISHED/']),
@@ -642,7 +651,7 @@ test('instagram publisher sends no alt text on a reel, which takes none', functi
 });
 
 test('instagram publisher fits an image story to 9:16 and posts the hosted copy', function () {
-    Storage::fake();
+    Storage::fake(config('filesystems.default'), ['url' => 'https://cdn.goodform-test.com/storage']);
     $this->post->update(['content_type' => ContentType::InstagramStory]);
 
     $this->post->update([
@@ -699,7 +708,7 @@ test('instagram publisher fits an image story to 9:16 and posts the hosted copy'
 });
 
 test('instagram publisher sends no collaborators on a story that still has them in its meta', function () {
-    Storage::fake();
+    Storage::fake(config('filesystems.default'), ['url' => 'https://cdn.goodform-test.com/storage']);
     $this->post->update([
         'content_type' => ContentType::InstagramStory,
         'meta' => ['collaborators' => ['alice', 'bob']],
@@ -756,7 +765,7 @@ test('a story carrying thread replies is refused before anything is sent, though
 });
 
 test('instagram publisher fits a real off-ratio story image to a 1080x1920 jpeg', function () {
-    Storage::fake();
+    Storage::fake(config('filesystems.default'), ['url' => 'https://cdn.goodform-test.com/storage']);
     $this->post->update(['content_type' => ContentType::InstagramStory]);
 
     $this->post->update([
@@ -819,7 +828,7 @@ test('instagram publisher throws a clean exception when the story image is not d
 });
 
 test('instagram publisher surfaces a publish exception when the story container fails to create', function () {
-    Storage::fake();
+    Storage::fake(config('filesystems.default'), ['url' => 'https://cdn.goodform-test.com/storage']);
     $this->post->update(['content_type' => ContentType::InstagramStory]);
 
     $this->post->update([
@@ -1402,6 +1411,7 @@ test('instagram retries long interruptions without abandoning or duplicating the
     $workflow = ['stage' => 'final_container', 'container_id' => 'container-123'];
     $this->post->update(['status' => PostStatus::Publishing]);
     $this->post->update(['error_context' => ['instagram_workflow' => $workflow]]);
+    approveRevision($this->post);
 
     Http::fake(function (Request $request) use ($availableAt, $interruption, $recovers) {
         $unavailable = ! $recovers || now()->lt($availableAt);
@@ -2834,7 +2844,7 @@ test('instagram publisher sends user tags on each tagged carousel image', functi
 });
 
 test('instagram publisher mentions story tags by username only', function () {
-    Storage::fake();
+    Storage::fake(config('filesystems.default'), ['url' => 'https://cdn.goodform-test.com/storage']);
     $this->post->update(['content_type' => ContentType::InstagramStory]);
     $this->post->update([
         'media' => [[
@@ -2951,7 +2961,7 @@ test('instagram reel sends an uploaded jpeg cover as cover_url instead of the fr
 });
 
 test('instagram reel re-encodes a cover that is not a jpeg of up to 8 mb', function (array $cover) {
-    Storage::fake();
+    Storage::fake(config('filesystems.default'), ['url' => 'https://cdn.goodform-test.com/storage']);
     $this->post->update(['content_type' => ContentType::InstagramReel, 'media' => [instagramVideoWithCover($cover)]]);
     $containerUrl = fakeInstagramReelPublish();
 

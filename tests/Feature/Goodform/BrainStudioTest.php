@@ -93,7 +93,7 @@ test('ChatGPT starts only on loopback and completes one OAuth callback without s
     $start = route('goodform.brain.chatgpt.connect', absolute: false);
     $this->actingAs($owner)->post($start)->assertNotFound();
 
-    config(['app.url' => 'http://127.0.0.1:8946']);
+    config(['app.url' => 'http://127.0.0.1:8946', 'ai.providers.openai.key' => null]);
     $storage = sys_get_temp_dir().'/goodform-chatgpt-test-'.Str::uuid();
     $this->app->useStoragePath($storage);
     try {
@@ -161,7 +161,7 @@ test('ChatGPT starts only on loopback and completes one OAuth callback without s
 });
 
 test('ChatGPT plan refreshes expired credentials and generates only a consented brief', function () {
-    config(['app.url' => 'http://127.0.0.1:8946']);
+    config(['app.url' => 'http://127.0.0.1:8946', 'ai.providers.openai.key' => null]);
     [$owner, $workspace] = brainStudioWorkspace();
     $connection = GoodformChatGptConnection::query()->create([
         'workspace_id' => $workspace->id,
@@ -425,7 +425,7 @@ test('the handoff preserves an older selected source, rejects other channels and
         ->and($run->context()['evidence'][0]['id'])->toBe('post:'.$selected->id)
         ->and($run->brief)->not->toContain($image);
 
-    config(['app.url' => 'http://127.0.0.1:8946']);
+    config(['app.url' => 'http://127.0.0.1:8946', 'ai.providers.openai.key' => null]);
     GoodformChatGptConnection::query()->create([
         'workspace_id' => $workspace->id, 'user_id' => $owner->id,
         'registration' => ['client_id' => 'test-client', 'model' => 'test-model', 'expires_at' => now()->addHour()->timestamp,
@@ -454,3 +454,91 @@ test('pasted brand Markdown is stored within the same byte limit as uploads', fu
     $this->post($url, ['brand_markdown' => str_repeat('é', 13000)])->assertSessionHasErrors('brand_markdown');
     expect($workspace->fresh()->goodform_brand_profile)->toBe("# Brand\nUse campus examples.");
 });
+
+test('configured hosted provider overrides ChatGPT plan on loopback while chatgpt-plan forces fallback', function (string $provider, ?string $model, array $providerConfig) {
+    [$owner] = brainStudioWorkspace();
+    config([
+        'app.url' => 'http://127.0.0.1:8946',
+        'goodform_brain.chatgpt_plan' => true,
+        'goodform_brain.provider' => $provider,
+        'goodform_brain.model' => $model,
+        ...$providerConfig,
+    ]);
+
+    $brain = 'http://127.0.0.1:8946'.route('goodform.brain.index', absolute: false);
+    $this->actingAs($owner)->get($brain)->assertInertia(fn (Assert $page) => $page
+        ->where('provider.provider', $provider)
+        ->where('provider.configured', true)
+        ->where('provider.local', false)
+        ->where('chatgpt', null)
+        ->missing('provider.key')
+        ->missing('provider.url')
+        ->where('provider.model', fn (mixed $resolved): bool => is_string($resolved) && $resolved !== ''));
+})->with([
+    'openai key' => ['openai', 'brain-test-model', ['ai.providers.openai.key' => 'sk-test-key']],
+    'gemini key with default model' => ['gemini', null, ['ai.providers.gemini.key' => 'gemini-test-key', 'ai.providers.gemini.models.text.default' => null]],
+]);
+
+test('explicit chatgpt-plan provider selects ChatGPT plan even when a hosted key exists', function () {
+    [$owner] = brainStudioWorkspace();
+    config([
+        'app.url' => 'http://127.0.0.1:8946',
+        'goodform_brain.chatgpt_plan' => true,
+        'goodform_brain.provider' => ChatGptPlan::PROVIDER,
+        'ai.providers.openai.key' => 'sk-test-key',
+    ]);
+
+    $brain = 'http://127.0.0.1:8946'.route('goodform.brain.index', absolute: false);
+    $this->actingAs($owner)->get($brain)->assertInertia(fn (Assert $page) => $page
+        ->where('provider.provider', ChatGptPlan::PROVIDER)
+        ->where('provider.configured', false)
+        ->where('provider.local', false)
+        ->where('chatgpt.connected', false));
+});
+
+test('local ollama loopback endpoint is configured without an API key and overrides ChatGPT plan', function (string $url) {
+    [$owner] = brainStudioWorkspace();
+    config([
+        'app.url' => 'http://127.0.0.1:8946',
+        'goodform_brain.chatgpt_plan' => true,
+        'goodform_brain.provider' => 'ollama',
+        'goodform_brain.model' => null,
+        'ai.providers.ollama.url' => $url,
+        'ai.providers.ollama.key' => '',
+    ]);
+
+    $brain = 'http://127.0.0.1:8946'.route('goodform.brain.index', absolute: false);
+    $this->actingAs($owner)->get($brain)->assertInertia(fn (Assert $page) => $page
+        ->where('provider.provider', 'ollama')
+        ->where('provider.model', 'qwen3:8b')
+        ->where('provider.configured', true)
+        ->where('provider.local', true)
+        ->where('chatgpt', null)
+        ->missing('provider.key')
+        ->missing('provider.url'));
+})->with([
+    '127.0.0.1' => ['http://127.0.0.1:11434/v1'],
+    'localhost' => ['http://localhost:11434/v1'],
+]);
+
+test('insecure or unauthenticated openai-compatible and non-compatible endpoints are rejected', function (string $provider, array $settings) {
+    [$owner] = brainStudioWorkspace();
+    config([
+        'goodform_brain.chatgpt_plan' => false,
+        'goodform_brain.provider' => $provider,
+        'goodform_brain.model' => 'qwen3:8b',
+        "ai.providers.{$provider}" => $settings,
+    ]);
+
+    $this->actingAs($owner)->get(route('goodform.brain.index'))->assertInertia(fn (Assert $page) => $page
+        ->where('provider.provider', $provider)
+        ->where('provider.configured', false)
+        ->missing('provider.key')
+        ->missing('provider.url'));
+})->with([
+    'non-loopback http' => ['ollama', ['driver' => 'openai-compatible', 'url' => 'http://example.com/v1', 'key' => 'secret']],
+    'spoofed loopback suffix' => ['ollama', ['driver' => 'openai-compatible', 'url' => 'http://127.0.0.1.evil.com/v1', 'key' => 'secret']],
+    'userinfo bypass' => ['ollama', ['driver' => 'openai-compatible', 'url' => 'http://127.0.0.1@evil.com/v1', 'key' => 'secret']],
+    'loopback http on non-compatible driver' => ['openai', ['driver' => 'openai', 'url' => 'http://127.0.0.1:11434/v1', 'key' => 'secret']],
+    'remote https openai-compatible without key' => ['ollama', ['driver' => 'openai-compatible', 'url' => 'https://vllm.example.com/v1', 'key' => '']],
+]);

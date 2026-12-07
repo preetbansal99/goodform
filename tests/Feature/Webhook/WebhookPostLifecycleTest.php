@@ -169,8 +169,9 @@ test('scheduling a post through UpdatePost includes labels and meta from the sam
         'user_id' => $this->user->id,
         'status' => PostStatus::Draft,
         'content' => 'Ready to schedule',
-        'meta' => [],
+        'meta' => ['document_title' => 'TryPost launch deck'],
     ]);
+    approveRevision($post);
 
     UpdatePost::execute($this->workspace, $post, [
         'status' => PostStatus::Scheduled->value,

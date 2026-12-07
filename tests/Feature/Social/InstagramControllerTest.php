@@ -25,6 +25,11 @@ beforeEach(function () {
 });
 
 test('instagram authorize url forces reauth so a second account is reachable', function () {
+    config([
+        'services.instagram.client_id' => 'test-instagram-client-id',
+        'services.instagram.client_secret' => 'test-instagram-client-secret',
+    ]);
+
     $response = $this->actingAs($this->user)->get(route('app.social.instagram.connect'));
 
     expect($response->headers->get('Location'))
@@ -55,12 +60,40 @@ test('the Mac pilot shows setup steps before opening Instagram sign-in with miss
     'Instagram through Facebook' => [Platform::InstagramFacebook, 'facebook'],
 ]);
 
+test('missing Meta credentials outside the Mac pilot redirect to setup_required without calling Socialite', function (Platform $platform, string $provider) {
+    config([
+        'goodform_pilot.enabled' => false,
+        "services.{$provider}.client_id" => null,
+        "services.{$provider}.client_secret" => null,
+    ]);
+    $start = route("app.social.{$platform->value}.connect");
+    $finish = route('app.social.connect.show', $platform);
+
+    Socialite::shouldReceive('driver')->never();
+
+    $this->actingAs($this->user)->get($start)->assertRedirect($finish);
+    $this->get($finish)->assertInertia(fn (Assert $page) => $page
+        ->component('accounts/ConnectFinish')
+        ->where('platform', $platform->value)
+        ->where('state', 'setup_required')
+        ->where('instagramSetupUrl', null)
+        ->where('identities', []));
+})->with([
+    'direct Instagram login' => [Platform::Instagram, 'instagram'],
+    'Instagram through Facebook' => [Platform::InstagramFacebook, 'facebook'],
+]);
+
 test('an Instagram browser return resumes only in the Mac session that started it', function () {
     $base = 'http://127.0.0.1:8946';
     $start = $base.route('app.social.instagram.connect', absolute: false);
     $callback = $base.route('app.social.instagram.callback', absolute: false);
     $resume = $base.route('goodform.desktop.social.resume', absolute: false);
-    config(['app.url' => $base, 'services.instagram.redirect' => $callback]);
+    config([
+        'app.url' => $base,
+        'services.instagram.client_id' => 'test-instagram-client-id',
+        'services.instagram.client_secret' => 'test-instagram-client-secret',
+        'services.instagram.redirect' => $callback,
+    ]);
 
     $cookie = config('session.cookie');
     $macSession = str_repeat('a', 40);
@@ -84,6 +117,11 @@ test('an Instagram browser return resumes only in the Mac session that started i
 });
 
 test('instagram connect redirects to oauth provider', function () {
+    config([
+        'services.instagram.client_id' => 'test-instagram-client-id',
+        'services.instagram.client_secret' => 'test-instagram-client-secret',
+    ]);
+
     $driverMock = Mockery::mock();
     $driverMock->shouldReceive('scopes')->andReturnSelf();
     $driverMock->shouldReceive('redirect')->andReturn(Mockery::mock([

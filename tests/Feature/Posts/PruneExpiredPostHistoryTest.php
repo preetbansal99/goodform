@@ -131,7 +131,7 @@ test('dry run reports the count and deletes nothing', function () {
 
 test('the prune is scheduled daily next to the webhook log prune', function () {
     $event = collect(app(Schedule::class)->events())
-        ->first(fn ($event) => str_contains($event->command, 'posts:prune-history'));
+        ->first(fn ($event) => str_contains((string) $event->command, 'posts:prune-history'));
 
     expect($event)->not->toBeNull()
         ->and($event->expression)->toBe('0 0 * * *')

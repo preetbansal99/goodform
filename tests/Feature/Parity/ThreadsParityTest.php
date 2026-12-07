@@ -49,11 +49,11 @@ dataset('thread networks', [
 
 test('a partial API edit validates LinkedIn comments against a draft scheduled by an overlapping request', function (array $comments, bool $valid) {
     $channel = SocialAccount::factory()->linkedin()->create(['workspace_id' => $this->workspace->id]);
-    $post = Post::factory()->forAccount($channel)->draft()->create([
+    $post = approveRevision(Post::factory()->forAccount($channel)->draft()->create([
         'user_id' => $this->user->id,
         'content' => 'Original',
         'meta' => [],
-    ]);
+    ]));
     $scheduledAt = now()->addDay()->startOfMinute();
     $scheduled = false;
 
@@ -70,18 +70,19 @@ test('a partial API edit validates LinkedIn comments against a draft scheduled b
         'meta' => ['thread_replies' => $comments],
     ]);
     $post->refresh();
-    expect($post->status)->toBe(Status::Scheduled)
-        ->and($post->scheduled_at->equalTo($scheduledAt))->toBeTrue();
+    expect($post->scheduled_at->equalTo($scheduledAt))->toBeTrue();
 
     if ($valid) {
         $response->assertOk();
-        expect(data_get($post->meta, 'thread_replies.0.text'))->toBe($comments[0]);
+        expect($post->status)->toBe(Status::PendingApproval)
+            ->and(data_get($post->meta, 'thread_replies.0.text'))->toBe($comments[0]);
 
         return;
     }
 
     $response->assertUnprocessable()->assertJsonValidationErrors(['meta.thread_replies']);
-    expect($post->meta)->not->toHaveKey('thread_replies');
+    expect($post->status)->toBe(Status::Scheduled)
+        ->and($post->meta)->not->toHaveKey('thread_replies');
 })->with([
     'one comment is saved' => [['First comment'], true],
     'two comments are rejected with 422' => [['First comment', 'Second comment'], false],
@@ -132,8 +133,8 @@ test('a scheduled thread with text replies is stored the same way on every threa
     $stored = Post::query()->where('social_account_id', $account->id)->get();
 
     expect($stored)->toHaveCount(2)
-        ->and($stored[0]->status)->toBe(Status::Scheduled)
-        ->and($stored[1]->status)->toBe(Status::Scheduled)
+        ->and($stored[0]->status)->toBe(Status::PendingApproval)
+        ->and($stored[1]->status)->toBe(Status::PendingApproval)
         ->and($stored[0]->meta['thread_replies'])->toEqual($stored[1]->meta['thread_replies'])
         ->and($stored[0]->meta['thread_replies'])->toEqual([['text' => 'Two', 'media' => []], ['text' => 'Three', 'media' => []]]);
 })->with('thread networks');

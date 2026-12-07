@@ -388,6 +388,9 @@ test('client meta is merged into media meta', function () {
 });
 
 test('user avatar accessors ignore an unrelated media load and use the avatar relation', function () {
+    config(['filesystems.default' => 'public']);
+    Storage::fake('public');
+
     $user = User::factory()->create();
     Media::factory()->create([
         'mediable_type' => $user->getMorphClass(),

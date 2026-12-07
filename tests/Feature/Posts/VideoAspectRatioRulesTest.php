@@ -50,7 +50,7 @@ test('a video ratio the network accepts now schedules on web, api and mcp', func
     $video = videoRatioAsset($this->workspace, $width, $height);
     $scheduledAt = now()->addDay()->toIso8601String();
 
-    $webPost = videoRatioDraft($this->workspace, $this->user, $account, $video, $contentType);
+    $webPost = approveRevision(videoRatioDraft($this->workspace, $this->user, $account, $video, $contentType));
 
     $this->actingAs($this->user)->put(route('app.posts.update', $webPost), [
         'status' => Status::Scheduled->value,
@@ -73,7 +73,7 @@ test('a video ratio the network accepts now schedules on web, api and mcp', func
             'meta' => $webPost->meta,
         ])->assertCreated();
 
-    $mcpPost = videoRatioDraft($this->workspace, $this->user, $account, videoRatioAsset($this->workspace, $width, $height), $contentType);
+    $mcpPost = approveRevision(videoRatioDraft($this->workspace, $this->user, $account, videoRatioAsset($this->workspace, $width, $height), $contentType));
 
     TryPostServer::actingAs($this->user)->tool(UpdatePostTool::class, [
         'post_id' => $mcpPost->id,

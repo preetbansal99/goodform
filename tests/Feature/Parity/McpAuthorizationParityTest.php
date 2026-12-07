@@ -355,6 +355,8 @@ test('every mcp tool allows and refuses each role exactly like its web route', f
 
     if ($webRefused) {
         $mcp->assertHasErrors([$this->unauthorized]);
+    } elseif (in_array($tool, [ApprovePostTool::class, RejectPostTool::class], true)) {
+        $mcp->assertHasErrors([__('posts.approvals.errors.human_review_required')])->assertDontSee($this->unauthorized);
     } else {
         $mcp->assertHasNoErrors()->assertDontSee($this->unauthorized);
     }

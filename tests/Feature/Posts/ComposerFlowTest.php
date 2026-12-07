@@ -221,7 +221,17 @@ test('publishing now from the composer queues one publish job per channel', func
     $posts = Post::query()->where('workspace_id', $this->workspace->id)->get();
 
     expect($posts)->toHaveCount(2)
-        ->and($posts->pluck('status')->unique()->all())->toBe([PostStatus::Publishing]);
+        ->and($posts->pluck('status')->unique()->all())->toBe([PostStatus::PendingApproval]);
+    Queue::assertNotPushed(PublishPost::class);
+
+    foreach ($posts as $post) {
+        approveRevision($post);
+        $this->actingAs($this->owner)
+            ->put(route('app.posts.schedule.update', $post), ['action' => 'publish_now'])
+            ->assertSessionHasNoErrors();
+    }
+
+    expect($posts->map->fresh()->pluck('status')->unique()->all())->toBe([PostStatus::Publishing]);
     Queue::assertPushed(PublishPost::class, 2);
 });
 

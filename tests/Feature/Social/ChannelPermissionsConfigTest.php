@@ -61,11 +61,17 @@ test('each network needs exactly these scopes for each feature', function () {
             'post_history' => ['pages_read_engagement'],
         ],
         Platform::Instagram->value => [
-            'publish' => ['instagram_business_content_publish'],
-            'thread_replies' => ['instagram_business_manage_comments', 'instagram_business_basic'],
-            'followers' => ['instagram_business_basic'],
-            'post_insights' => ['instagram_business_basic', 'instagram_business_manage_insights'],
-            'post_history' => ['instagram_business_basic'],
+            'publish' => [['instagram_business_content_publish', 'instagram_content_publish']],
+            'thread_replies' => [
+                ['instagram_business_manage_comments', 'instagram_manage_comments'],
+                ['instagram_business_basic', 'instagram_basic'],
+            ],
+            'followers' => [['instagram_business_basic', 'instagram_basic']],
+            'post_insights' => [
+                ['instagram_business_basic', 'instagram_basic'],
+                ['instagram_business_manage_insights', 'instagram_manage_insights'],
+            ],
+            'post_history' => [['instagram_business_basic', 'instagram_basic']],
         ],
         Platform::InstagramFacebook->value => [
             'publish' => ['instagram_content_publish'],

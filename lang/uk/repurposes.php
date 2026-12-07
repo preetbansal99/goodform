@@ -127,6 +127,7 @@ return [
         'statuses' => [
             'pending' => 'У черзі',
             'processing' => 'Обробка',
+            'pending_approval' => 'Очікує схвалення',
             'published' => 'Скопійовано',
             'drafted' => 'Чернетка',
             'skipped' => 'Пропущено',

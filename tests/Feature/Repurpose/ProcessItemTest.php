@@ -2,10 +2,14 @@
 
 declare(strict_types=1);
 
+use App\Actions\Post\Approval\ApprovePost;
+use App\Actions\Post\FinalizePostPublication;
+use App\Actions\Post\UpdatePost;
+use App\Actions\Repurpose\ListRepurposes;
 use App\Dto\MediaItem;
 use App\Enums\Notification\Type;
 use App\Enums\Post\CreatedVia;
-use App\Enums\Post\ScheduleMode;
+use App\Enums\Post\PublishStatus;
 use App\Enums\Post\Status as PostStatus;
 use App\Enums\PostPlatform\ContentType;
 use App\Enums\Repurpose\ItemReason;
@@ -85,7 +89,7 @@ function processItem(RepurposeItem $item, string $caption = 'My caption'): void
         ->handle(app(MediaAttacher::class), app(CaptionAdapter::class));
 }
 
-test('it creates one post per destination and publishes each', function () {
+test('it creates one post per destination and queues each for approval', function () {
     Bus::fake([PublishPost::class]);
     fakeVideoDownload();
 
@@ -95,18 +99,19 @@ test('it creates one post per destination and publishes each', function () {
 
     $posts = Post::where('repurpose_item_id', $item->id)->get();
 
-    expect($item->fresh()->status)->toBe(ItemStatus::Published)
+    expect($item->fresh()->status)->toBe(ItemStatus::PendingApproval)
         ->and($posts)->toHaveCount(2);
 
     foreach ($posts as $post) {
         expect($post->created_via)->toBe(CreatedVia::Repurpose)
-            ->and($post->status)->toBe(PostStatus::Scheduled)
-            ->and($post->schedule_mode)->toBe(ScheduleMode::Custom)
+            ->and($post->status)->toBe(PostStatus::PendingApproval)
+            ->and($post->schedule_mode)->toBeNull()
+            ->and($post->approval_requested_at)->not->toBeNull()
             ->and($post->media)->toHaveCount(1)
             ->and($post->social_account_id)->not->toBeNull();
     }
 
-    expect(Post::query()->due()->whereIn('id', $posts->pluck('id'))->count())->toBe(2);
+    expect(Post::query()->due()->whereIn('id', $posts->pluck('id'))->count())->toBe(0);
 
     Bus::assertNotDispatched(PublishPost::class);
 });
@@ -160,7 +165,7 @@ test('a destination stored with null meta creates its post with empty meta', fun
         ->where('platform', Platform::YouTube)
         ->sole();
 
-    expect($item->fresh()->status)->toBe(ItemStatus::Published)
+    expect($item->fresh()->status)->toBe(ItemStatus::PendingApproval)
         ->and($youtubePost->meta)->toBe([]);
 });
 
@@ -299,7 +304,7 @@ test('a retried download that succeeds publishes normally', function () {
 
     processItem($item);
 
-    expect($item->fresh()->status)->toBe(ItemStatus::Published)
+    expect($item->fresh()->status)->toBe(ItemStatus::PendingApproval)
         ->and($item->fresh()->reason)->toBeNull()
         ->and(Post::where('repurpose_item_id', $item->id)->count())->toBe(2);
 });
@@ -331,9 +336,9 @@ test('an interrupted attempt does not leave draft posts behind', function () {
 
     $posts = Post::where('repurpose_item_id', $item->id)->get();
 
-    expect($item->fresh()->status)->toBe(ItemStatus::Published)
+    expect($item->fresh()->status)->toBe(ItemStatus::PendingApproval)
         ->and($posts)->toHaveCount(2)
-        ->and($posts->every(fn (Post $post) => $post->status === PostStatus::Scheduled))->toBeTrue();
+        ->and($posts->every(fn (Post $post) => $post->status === PostStatus::PendingApproval))->toBeTrue();
 });
 
 test('it still replicates when the repurpose creator is gone', function () {
@@ -345,7 +350,7 @@ test('it still replicates when the repurpose creator is gone', function () {
 
     processItem($item->fresh());
 
-    expect($item->fresh()->status)->toBe(ItemStatus::Published)
+    expect($item->fresh()->status)->toBe(ItemStatus::PendingApproval)
         ->and(Post::where('repurpose_item_id', $item->id)->count())->toBe(2);
 });
 
@@ -364,7 +369,7 @@ test('a retry never destroys posts that are already publishing', function () {
 
     expect(Post::whereIn('id', $ids)->count())->toBe(2)
         ->and(Post::where('repurpose_item_id', $item->id)->count())->toBe(2)
-        ->and($item->fresh()->status)->toBe(ItemStatus::Published);
+        ->and($item->fresh()->status)->toBe(ItemStatus::PendingApproval);
 
     Bus::assertNotDispatched(PublishPost::class);
 });
@@ -404,13 +409,29 @@ test('a destination pointing outside the workspace is skipped, never published t
     expect(Post::where('repurpose_item_id', $item->id)->count())->toBe(2);
 });
 
-test('the scheduler claims the repurposed posts, so nothing is dispatched twice', function () {
+test('the scheduler claims the repurposed posts once approved, so nothing is dispatched twice', function () {
     Bus::fake([PublishPost::class]);
     fakeVideoDownload();
 
     $item = repurposeWithTwoDestinations();
+    $workspace = $item->repurpose->workspace;
+    $approver = workspaceMember($workspace, 'admin');
 
     processItem($item);
+
+    Artisan::call('posts:process-scheduled');
+
+    Bus::assertNotDispatched(PublishPost::class);
+
+    foreach (Post::where('repurpose_item_id', $item->id)->with(['socialAccount', 'workspace', 'approvalRequestedBy', 'user'])->get() as $post) {
+        $approved = ApprovePost::execute($post, $approver, $post->review_revision, postApprovalChecks());
+        UpdatePost::execute($workspace, $approved->load(['socialAccount', 'workspace']), [
+            'status' => PostStatus::Scheduled->value,
+            'scheduled_at' => now()->addMinutes(5)->toIso8601String(),
+        ], $approver);
+    }
+
+    $this->travel(10)->minutes();
 
     Artisan::call('posts:process-scheduled');
 
@@ -608,7 +629,7 @@ test('a run that fails while creating the posts leaves no post, row or file behi
     processItem($item->fresh());
 
     expect(Post::where('repurpose_item_id', $item->id)->count())->toBe(2)
-        ->and($item->fresh()->status)->toBe(ItemStatus::Published);
+        ->and($item->fresh()->status)->toBe(ItemStatus::PendingApproval);
 });
 
 test('three destinations download the video once and end with one row and path per post', function () {
@@ -727,7 +748,7 @@ test('a retry after the approval request was lost still emails the approvers', f
 
     $postIds = Post::where('repurpose_item_id', $item->id)->pluck('id')->sort()->values()->all();
 
-    expect($item->fresh()->status)->toBe(ItemStatus::Published)
+    expect($item->fresh()->status)->toBe(ItemStatus::PendingApproval)
         ->and($postIds)->toHaveCount(2);
 
     expect(Queue::pushed(SendNotification::class, fn (SendNotification $job): bool => $job->mailable instanceof PostApprovalRequested)
@@ -766,7 +787,91 @@ test('a stored google business destination is skipped quietly', function () {
 
     $platforms = Post::query()->where('repurpose_item_id', $item->id)->pluck('social_account_id');
 
-    expect($item->fresh()->status)->toBe(ItemStatus::Published)
+    expect($item->fresh()->status)->toBe(ItemStatus::PendingApproval)
         ->and($platforms)->not->toContain($googleBusiness->id)
         ->and(Post::where('repurpose_item_id', $item->id)->count())->toBe(2);
+});
+
+test('list repurposes excludes pending approval items from published_items_count', function () {
+    $repurpose = Repurpose::factory()->active()->create();
+
+    RepurposeItem::factory()->for($repurpose)->create(['status' => ItemStatus::PendingApproval]);
+    RepurposeItem::factory()->for($repurpose)->create(['status' => ItemStatus::Published]);
+
+    $listed = ListRepurposes::execute($repurpose->workspace)->getCollection()->firstWhere('id', $repurpose->id);
+
+    expect($listed)->not->toBeNull()
+        ->and($listed->published_items_count)->toBe(1);
+});
+
+test('finalize post publication transitions repurpose item to published only once all sibling posts are published', function () {
+    Queue::fake([BootstrapAccountAnalytics::class, CollectAccountDailySnapshot::class, SendNotification::class]);
+    fakeVideoDownload();
+
+    $item = repurposeWithTwoDestinations();
+    $item->update(['status' => ItemStatus::PendingApproval]);
+
+    $workspace = $item->repurpose->workspace;
+    $tiktok = SocialAccount::factory()->for($workspace)->create(['platform' => Platform::TikTok]);
+    $youtube = SocialAccount::factory()->for($workspace)->create(['platform' => Platform::YouTube]);
+
+    $first = Post::factory()->forAccount($tiktok)->publishing()->create([
+        'workspace_id' => $workspace->id,
+        'repurpose_item_id' => $item->id,
+        'publish_status' => PublishStatus::Published,
+        'platform_post_id' => 'tt-1',
+    ]);
+
+    $second = Post::factory()->forAccount($youtube)->pendingApproval()->create([
+        'workspace_id' => $workspace->id,
+        'repurpose_item_id' => $item->id,
+    ]);
+
+    expect($first->repurposeItem->is($item))->toBeTrue();
+
+    app(FinalizePostPublication::class)->handle($first);
+
+    expect($first->fresh()->status)->toBe(PostStatus::Published)
+        ->and($item->fresh()->status)->toBe(ItemStatus::PendingApproval);
+
+    $second->forceFill([
+        'status' => PostStatus::Publishing,
+        'publish_status' => PublishStatus::Published,
+        'platform_post_id' => 'yt-1',
+    ])->save();
+
+    app(FinalizePostPublication::class)->handle($second);
+
+    expect($second->fresh()->status)->toBe(PostStatus::Published)
+        ->and($item->fresh()->status)->toBe(ItemStatus::Published)
+        ->and($item->fresh()->reason)->toBeNull()
+        ->and($item->fresh()->error)->toBeNull();
+});
+
+test('finalize post publication keeps repurpose item in pending approval when a sibling post failed', function () {
+    Queue::fake([BootstrapAccountAnalytics::class, CollectAccountDailySnapshot::class, SendNotification::class]);
+
+    $item = repurposeWithTwoDestinations();
+    $item->update(['status' => ItemStatus::PendingApproval]);
+
+    $workspace = $item->repurpose->workspace;
+    $tiktok = SocialAccount::factory()->for($workspace)->create(['platform' => Platform::TikTok]);
+    $youtube = SocialAccount::factory()->for($workspace)->create(['platform' => Platform::YouTube]);
+
+    $published = Post::factory()->forAccount($tiktok)->publishing()->create([
+        'workspace_id' => $workspace->id,
+        'repurpose_item_id' => $item->id,
+        'publish_status' => PublishStatus::Published,
+        'platform_post_id' => 'tt-2',
+    ]);
+
+    Post::factory()->forAccount($youtube)->failed()->create([
+        'workspace_id' => $workspace->id,
+        'repurpose_item_id' => $item->id,
+    ]);
+
+    app(FinalizePostPublication::class)->handle($published);
+
+    expect($published->fresh()->status)->toBe(PostStatus::Published)
+        ->and($item->fresh()->status)->toBe(ItemStatus::PendingApproval);
 });

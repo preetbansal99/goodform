@@ -34,12 +34,18 @@ class GoodformMacPilot
 
     public static function instagramConfigured(Workspace $workspace): bool
     {
-        return $workspace->goodform_instagram_credentials !== null
+        $credentials = $workspace->goodform_instagram_credentials;
+
+        return (filled(data_get($credentials, 'client_id')) && filled(data_get($credentials, 'client_secret')))
             || (filled(config('services.instagram.client_id')) && filled(config('services.instagram.client_secret')));
     }
 
     public static function instagramUnifiedConfigured(Workspace $workspace): bool
     {
-        return $workspace->goodform_instagram_unified_credentials !== null;
+        $credentials = $workspace->goodform_instagram_unified_credentials;
+
+        return filled(data_get($credentials, 'client_id'))
+            && filled(data_get($credentials, 'client_secret'))
+            && filled(data_get($credentials, 'config_id'));
     }
 }

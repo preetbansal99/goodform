@@ -8,6 +8,7 @@ enum ItemStatus: string
 {
     case Pending = 'pending';
     case Processing = 'processing';
+    case PendingApproval = 'pending_approval';
     case Published = 'published';
     case Drafted = 'drafted';
     case Skipped = 'skipped';

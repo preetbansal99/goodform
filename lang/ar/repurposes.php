@@ -127,6 +127,7 @@ return [
         'statuses' => [
             'pending' => 'في الانتظار',
             'processing' => 'قيد المعالجة',
+            'pending_approval' => 'بانتظار الموافقة',
             'published' => 'تم النسخ',
             'drafted' => 'مسودة',
             'skipped' => 'تم التخطي',

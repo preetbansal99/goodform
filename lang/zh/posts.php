@@ -1196,6 +1196,13 @@ return [
             'request' => '请求批准',
             'request_hint' => '将这条帖子提交审核。',
             'approved' => '已批准',
+            'publishing_details' => '发布详情',
+            'yes' => '是',
+            'no' => '否',
+            'first_comment' => '首条评论',
+            'thread_replies' => '串文回复',
+            'alt_text' => '替代文本',
+            'user_tags' => '已标记的人物',
             'checks' => [
                 'evidence' => '我已核实事实与说法。',
                 'voice' => '内容符合目标受众与品牌语气。',

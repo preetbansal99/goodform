@@ -5,6 +5,7 @@ import OpenaiChatgpt from '@thesvg/vue/openai-chatgpt';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 
 import BrainQualityReview from '@/components/goodform/BrainQualityReview.vue';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -44,7 +45,12 @@ const props = defineProps<{
         experiment: boolean;
         source: SourceOption | null;
     };
-    provider: { provider: string; model: string; configured: boolean };
+    provider: {
+        provider: string;
+        model: string;
+        configured: boolean;
+        local?: boolean;
+    };
     chatgpt: {
         email: string | null;
         connected: boolean;
@@ -162,7 +168,23 @@ watch(
 
 const hasChannels = computed(() => filled(props.channels));
 const hasHistory = computed(() => filled(props.history));
-const unavailable = computed(() => !props.provider.configured);
+const providerLabel = computed(() => {
+    const id = (props.provider.provider ?? '').trim();
+    if (id === 'chatgpt-plan') return 'ChatGPT plan';
+    if (id === 'ollama' || props.provider.local) return 'Local Ollama';
+    switch (id) {
+        case 'openai':
+            return 'OpenAI API';
+        case 'gemini':
+            return 'Gemini API';
+        case 'anthropic':
+            return 'Anthropic API';
+        case 'openrouter':
+            return 'OpenRouter API';
+        default:
+            return id ? `${id} API` : 'AI provider';
+    }
+});
 const prettyBrief = computed(() => JSON.stringify(props.run?.brief, null, 2));
 const isPrepared = computed(() => props.run?.status === 'prepared');
 const isRunning = computed(() => props.run?.status === 'running');
@@ -449,14 +471,47 @@ const dateLabel = (value: string): string => new Date(value).toLocaleString();
                 </p>
             </section>
 
-            <p
-                v-else-if="unavailable"
-                class="rounded-lg border border-dashed px-4 py-3 text-sm text-muted-foreground"
+            <section
+                v-else
+                class="space-y-2 rounded-xl border bg-card p-4 text-sm"
+                :class="{ 'border-dashed': !provider.configured }"
                 role="status"
             >
-                You can prepare a brief now. An administrator needs to configure
-                hosted AI before generation is available.
-            </p>
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <p class="font-medium text-foreground">
+                        {{ providerLabel
+                        }}<span
+                            v-if="provider.configured && provider.model"
+                            class="font-normal text-muted-foreground"
+                        >
+                            · {{ provider.model }}</span
+                        >
+                    </p>
+                    <Badge
+                        :variant="provider.configured ? 'success' : 'secondary'"
+                    >
+                        {{ provider.configured ? 'Active' : 'Setup required' }}
+                    </Badge>
+                </div>
+                <p v-if="!provider.configured" class="text-muted-foreground">
+                    You can prepare a brief now. Configure an API key (<code
+                        class="text-xs"
+                        >OPENAI_API_KEY</code
+                    >, <code class="text-xs">GEMINI_API_KEY</code>, or
+                    <code class="text-xs">ANTHROPIC_API_KEY</code> +
+                    <code class="text-xs">GOODFORM_BRAIN_PROVIDER</code>),
+                    ChatGPT Plan (<code class="text-xs"
+                        >GOODFORM_CHATGPT_PLAN=true</code
+                    >
+                    on local Mac), or Local Ollama (<code class="text-xs"
+                        >GOODFORM_BRAIN_PROVIDER=ollama</code
+                    >,
+                    <code class="text-xs"
+                        >OLLAMA_URL=http://127.0.0.1:11434/v1</code
+                    >, <code class="text-xs">OLLAMA_TEXT_MODEL=qwen3:8b</code>)
+                    before generating directions.
+                </p>
+            </section>
 
             <section
                 class="space-y-3 rounded-xl border bg-card p-5"
@@ -820,6 +875,14 @@ const dateLabel = (value: string): string => new Date(value).toLocaleString();
                         <span v-if="run.provider === 'chatgpt-plan'">
                             Send the displayed brief to OpenAI using my ChatGPT
                             plan.
+                        </span>
+                        <span
+                            v-else-if="
+                                run.provider === 'ollama' || provider.local
+                            "
+                        >
+                            Send the displayed brief to {{ run.model }} through
+                            {{ run.provider }}. This runs locally via Ollama.
                         </span>
                         <span v-else>
                             Send the displayed brief to {{ run.model }} through

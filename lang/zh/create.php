@@ -81,6 +81,7 @@ return [
             'stale_idea_order' => '自加载页面以来想法已发生变化。请刷新后重试。',
             'move_failed' => '无法移动此想法。请刷新后重试。',
             'generate_failed' => '无法生成想法，请重试。',
+            'chatgpt_connect' => '在 Brain Studio 中连接 ChatGPT 以生成想法。',
         ],
     ],
     'templates' => [

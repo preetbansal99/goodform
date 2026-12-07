@@ -127,6 +127,7 @@ return [
         'statuses' => [
             'pending' => 'En file d\'attente',
             'processing' => 'Traitement',
+            'pending_approval' => 'En attente d\'approbation',
             'published' => 'Répliqué',
             'drafted' => 'Brouillon',
             'skipped' => 'Ignoré',

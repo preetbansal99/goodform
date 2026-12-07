@@ -1375,6 +1375,8 @@ test('x status connection failures reschedule and resume the uploaded media', fu
         'scheduled_before_media_checks' => true,
         'error_context' => $checkpointed ? [PublishCheckpoint::X_MEDIA => ['test-media-video' => 'media_ready']] : null,
     ])->save();
+    $this->post->markAsPublishing();
+    approveRevision($this->post);
 
     $checks = 0;
     Http::fake(function ($request) use (&$checks, $failedCheck) {
@@ -2039,10 +2041,11 @@ test('publishing a scheduled x poll sends its poll and ends published', function
     $this->post->update([
         'content' => 'Pick one',
         'content_type' => ContentType::XPoll,
-        'status' => PostStatus::Scheduled,
+        'status' => PostStatus::Publishing,
         'scheduled_at' => now()->subMinute(),
         'meta' => xPollMeta(['duration_minutes' => 60]),
     ]);
+    approveRevision($this->post);
     Http::fake([config('trypost.platforms.x.api').'/tweets' => Http::response(['data' => ['id' => '100']], 201)]);
 
     (new PublishPost($this->post->fresh()))->handle();

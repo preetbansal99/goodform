@@ -1196,6 +1196,13 @@ return [
             'request' => 'Poproś o akceptację',
             'request_hint' => 'Wyślij ten post do sprawdzenia.',
             'approved' => 'Zatwierdzony',
+            'publishing_details' => 'Szczegóły publikacji',
+            'yes' => 'Tak',
+            'no' => 'Nie',
+            'first_comment' => 'Pierwszy komentarz',
+            'thread_replies' => 'Odpowiedzi w wątku',
+            'alt_text' => 'Tekst alternatywny',
+            'user_tags' => 'Oznaczone osoby',
             'checks' => [
                 'evidence' => 'Fakty i twierdzenia są sprawdzone.',
                 'voice' => 'Przekaz pasuje do odbiorców i stylu.',

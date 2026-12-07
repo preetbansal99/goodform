@@ -128,7 +128,7 @@ test('scheduling a poll needs at least two choices on the web, api and mcp', fun
 ]);
 
 test('a threads poll schedules without a length on the web, api and mcp', function (string $surface) {
-    $post = pollParityPost(ContentType::ThreadsPoll, ['poll' => ['options' => ['Yes', 'No']]]);
+    $post = approveRevision(pollParityPost(ContentType::ThreadsPoll, ['poll' => ['options' => ['Yes', 'No']]]));
 
     $response = pollParityUpdate($surface, $post, [
         'status' => Status::Scheduled->value,
@@ -441,10 +441,14 @@ test('a mastodon poll switch that is not true or false is refused on the web and
 test('a threads post schedules a thread with text replies on the web, api and mcp', function (string $surface) {
     $post = pollParityPost(ContentType::ThreadsPost);
 
+    assertPollParityPassed($surface, pollParityUpdate($surface, $post, [
+        'meta' => ['thread_replies' => ['Two', ['text' => 'Three']]],
+    ]));
+    $post = approveRevision($post->fresh());
+
     $response = pollParityUpdate($surface, $post, [
         'status' => Status::Scheduled->value,
         'scheduled_at' => now()->addDay()->toIso8601String(),
-        'meta' => ['thread_replies' => ['Two', ['text' => 'Three']]],
     ]);
 
     assertPollParityPassed($surface, $response);

@@ -5,7 +5,8 @@ export const RepurposeStatus = {
     Disabled: 'disabled',
 } as const;
 
-export type RepurposeStatusValue = (typeof RepurposeStatus)[keyof typeof RepurposeStatus];
+export type RepurposeStatusValue =
+    (typeof RepurposeStatus)[keyof typeof RepurposeStatus];
 
 export const PauseReason = {
     SourceRemoved: 'source_removed',
@@ -22,20 +23,28 @@ export const RepurposeHealth = {
     Ready: 'ready',
 } as const;
 
-export type RepurposeHealthValue = (typeof RepurposeHealth)[keyof typeof RepurposeHealth];
+export type RepurposeHealthValue =
+    (typeof RepurposeHealth)[keyof typeof RepurposeHealth];
 
 export const RepurposeItemStatus = {
     Pending: 'pending',
     Processing: 'processing',
+    PendingApproval: 'pending_approval',
     Published: 'published',
     Drafted: 'drafted',
     Skipped: 'skipped',
     Failed: 'failed',
 } as const;
 
-export type RepurposeItemStatusValue = (typeof RepurposeItemStatus)[keyof typeof RepurposeItemStatus];
+export type RepurposeItemStatusValue =
+    (typeof RepurposeItemStatus)[keyof typeof RepurposeItemStatus];
 
-type BadgeVariant = 'default' | 'secondary' | 'warning' | 'destructive' | 'outline';
+type BadgeVariant =
+    | 'default'
+    | 'secondary'
+    | 'warning'
+    | 'destructive'
+    | 'outline';
 
 const statusVariants = {
     [RepurposeStatus.Draft]: 'outline',
@@ -47,13 +56,17 @@ const statusVariants = {
 const itemStatusVariants = {
     [RepurposeItemStatus.Pending]: 'outline',
     [RepurposeItemStatus.Processing]: 'outline',
+    [RepurposeItemStatus.PendingApproval]: 'warning',
     [RepurposeItemStatus.Published]: 'default',
     [RepurposeItemStatus.Drafted]: 'outline',
     [RepurposeItemStatus.Skipped]: 'secondary',
     [RepurposeItemStatus.Failed]: 'destructive',
 } as const satisfies Record<RepurposeItemStatusValue, BadgeVariant>;
 
-export const repurposeStatusVariant = (status: RepurposeStatusValue): BadgeVariant => statusVariants[status];
+export const repurposeStatusVariant = (
+    status: RepurposeStatusValue,
+): BadgeVariant => statusVariants[status];
 
-export const repurposeItemStatusVariant = (status: RepurposeItemStatusValue): BadgeVariant =>
-    itemStatusVariants[status];
+export const repurposeItemStatusVariant = (
+    status: RepurposeItemStatusValue,
+): BadgeVariant => itemStatusVariants[status];

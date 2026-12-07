@@ -564,6 +564,7 @@ it('accepts scheduled status reusing an existing future scheduled_at', function 
         'status' => PostStatus::Draft,
         'scheduled_at' => $scheduledAt,
     ]);
+    approveRevision($post);
 
     $this->withHeaders(['Authorization' => 'Bearer '.$this->plainToken])
         ->putJson(route('api.posts.update', $post), [
@@ -583,6 +584,7 @@ it('schedules an unscheduled draft with an explicit future scheduled_at', functi
         'status' => PostStatus::Draft,
         'scheduled_at' => null,
     ]);
+    approveRevision($post);
 
     $this->withHeaders(['Authorization' => 'Bearer '.$this->plainToken])
         ->putJson(route('api.posts.update', $post), [
@@ -623,6 +625,7 @@ it('publishes an unscheduled draft without requiring scheduled_at', function () 
         'scheduled_at' => null,
         'content' => 'Ready to publish',
     ]);
+    approveRevision($post);
 
     $this->withHeaders(['Authorization' => 'Bearer '.$this->plainToken])
         ->putJson(route('api.posts.update', $post), [

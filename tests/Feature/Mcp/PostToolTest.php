@@ -519,6 +519,7 @@ test('update post accepts scheduled status reusing an existing future scheduled_
         'user_id' => $this->user->id,
         'scheduled_at' => $scheduledAt,
     ]);
+    approveRevision($post);
 
     TryPostServer::actingAs($this->user)
         ->tool(UpdatePostTool::class, [
@@ -540,6 +541,7 @@ test('update post schedules an unscheduled draft with an explicit future schedul
         'user_id' => $this->user->id,
         'scheduled_at' => null,
     ]);
+    approveRevision($post);
 
     TryPostServer::actingAs($this->user)
         ->tool(UpdatePostTool::class, [

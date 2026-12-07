@@ -9,7 +9,6 @@ use App\Exceptions\SocialAccount\ConnectFlowException;
 use App\Models\SocialAccount;
 use App\Services\Social\ConnectionVerifier;
 use App\Services\Social\Meta\ManagedPages;
-use App\Support\GoodformMacPilot;
 use App\Support\Social\PendingConnection;
 use Exception;
 use Illuminate\Http\Client\Pool;
@@ -50,9 +49,7 @@ class InstagramFacebookController extends MetaController
 
         $this->rememberConnectSession($request, $workspace);
 
-        if (GoodformMacPilot::isLocal($request) && (blank(config('services.facebook.client_id')) || blank(config('services.facebook.client_secret')))) {
-            throw new ConnectFlowException(ConnectFlowException::INSTAGRAM_SETUP_REQUIRED, $this->platform);
-        }
+        $this->ensureProviderCredentials($this->driver, ConnectFlowException::INSTAGRAM_SETUP_REQUIRED);
 
         $driver = Socialite::driver($this->driver)
             ->usingGraphVersion($this->graphVersion())

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Actions\Post\CreatePosts;
+use App\Actions\Post\UpdatePost;
 use App\Enums\Post\Status;
 use App\Enums\PostPlatform\ContentType;
 use App\Enums\SocialAccount\Platform;
@@ -161,19 +162,34 @@ test('approving, moving to drafts or adding to the queue keeps a discord post ch
     $requester = workspaceMember($this->workspace, 'approval');
 
     $post = CreatePosts::execute($this->workspace, $action === 'approve' ? $requester : $this->user, [
-        'status' => $action === 'queue_next' ? 'draft' : 'scheduled',
-        'scheduled_at' => $action === 'queue_next' ? null : now()->addDays(3)->toIso8601String(),
+        'status' => $action === 'approve' ? 'scheduled' : 'draft',
+        'scheduled_at' => $action === 'approve' ? now()->addDays(3)->toIso8601String() : null,
         'content' => 'Release notes',
         'media' => [],
         'destinations' => [['social_account_id' => $this->discord->id, 'content_type' => ContentType::DiscordMessage->value, 'meta' => ['channel_id' => '111', 'channel_name' => 'general']]],
     ])->sole();
+
+    if ($action !== 'approve') {
+        $post = approveRevision($post);
+    }
+
+    if ($action === 'draft') {
+        UpdatePost::execute($this->workspace, $post, ['status' => 'scheduled', 'scheduled_at' => now()->addDays(3)->toIso8601String()], $this->user);
+        $post->refresh();
+    }
+
     $post->forceFill(['meta' => ['channel_id' => '111', 'channel_name' => 'general']])->saveQuietly();
 
     expect($post->status)->toBe($action === 'approve' ? Status::PendingApproval : ($action === 'queue_next' ? Status::Draft : Status::Scheduled));
 
-    $response = $action === 'approve'
-        ? $this->actingAs($this->user)->put(route('app.posts.approve', $post))
-        : $this->actingAs($this->user)->put(route('app.posts.schedule.update', $post), ['action' => $action]);
+    if ($action === 'approve') {
+        $this->actingAs($this->user)->put(route('app.posts.approve', $post), postApprovalPayload($post))->assertSessionHasNoErrors();
+        expect($post->fresh()->status)->toBe(Status::Draft);
+
+        $response = $this->actingAs($this->user)->put(route('app.posts.schedule.update', $post), ['action' => 'queue_next']);
+    } else {
+        $response = $this->actingAs($this->user)->put(route('app.posts.schedule.update', $post), ['action' => $action]);
+    }
 
     $response->assertSessionHasNoErrors();
     expect(data_get($post->fresh()->meta, 'channel_id'))->toBe('111')

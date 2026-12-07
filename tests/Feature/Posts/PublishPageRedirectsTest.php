@@ -61,11 +61,14 @@ function publishRedirectUpdatePayload(Post $post, string $status): array
 }
 
 test('scheduling an edit from the channel page returns to that page queue tab without the edit param', function () {
-    $post = publishRedirectPost($this->channel);
+    $post = approveRevision(publishRedirectPost($this->channel));
 
     $this->actingAs($this->user)
         ->from(route('app.channels.publish', [$this->channel, 'tab' => 'drafts', 'tz' => 'UTC', 'edit' => $post->id]))
-        ->put(route('app.posts.update', $post), publishRedirectUpdatePayload($post, 'scheduled'))
+        ->put(route('app.posts.update', $post), [
+            ...publishRedirectUpdatePayload($post, 'scheduled'),
+            'content' => $post->content,
+        ])
         ->assertRedirect(route('app.channels.publish', [$this->channel, 'tab' => 'queue', 'tz' => 'UTC']))
         ->assertSessionMissing('flash.banner');
 

@@ -140,7 +140,7 @@ test('the web schedule rejects an instagram feed image wider than 1.91 with a pe
 
 test('the web schedule accepts a 4:5 instagram feed image', function () {
     $upload = uploadAspectTestImage($this->user, 1080, 1350);
-    $post = aspectTestPost($this->workspace, $this->user, $this->instagram, $upload, ContentType::InstagramFeed);
+    $post = approveRevision(aspectTestPost($this->workspace, $this->user, $this->instagram, $upload, ContentType::InstagramFeed));
 
     $this->actingAs($this->user)->put(route('app.posts.update', $post), [
         'status' => Status::Scheduled->value,
@@ -171,7 +171,7 @@ test('client-sent dimensions never override the stored row', function () {
 
 test('an instagram story fits any image into the frame', function () {
     $upload = uploadAspectTestImage($this->user, 2000, 1000);
-    $post = aspectTestPost($this->workspace, $this->user, $this->instagram, $upload, ContentType::InstagramStory);
+    $post = approveRevision(aspectTestPost($this->workspace, $this->user, $this->instagram, $upload, ContentType::InstagramStory));
 
     $this->actingAs($this->user)->put(route('app.posts.update', $post), [
         'status' => Status::Scheduled->value,
@@ -347,7 +347,7 @@ test('the web schedule still refuses a ratio-breaking composer item that carries
 test('a facebook post schedules an image of any ratio on web, api and mcp', function (int $width, int $height) {
     $facebook = SocialAccount::factory()->facebook()->create(['workspace_id' => $this->workspace->id]);
     $upload = uploadAspectTestImage($this->user, $width, $height);
-    $post = aspectTestPost($this->workspace, $this->user, $facebook, $upload, ContentType::FacebookPost);
+    $post = approveRevision(aspectTestPost($this->workspace, $this->user, $facebook, $upload, ContentType::FacebookPost));
 
     $this->actingAs($this->user)->put(route('app.posts.update', $post), [
         'status' => Status::Scheduled->value,
@@ -372,7 +372,7 @@ test('a facebook post schedules an image of any ratio on web, api and mcp', func
 
     $mcpAsset = aspectTestAsset($this->workspace, $width, $height, ['width' => $width, 'height' => $height]);
     $mcpAsset->update(['size' => 500_000]);
-    $mcpPost = aspectTestPost($this->workspace, $this->user, $facebook, $mcpAsset, ContentType::FacebookPost);
+    $mcpPost = approveRevision(aspectTestPost($this->workspace, $this->user, $facebook, $mcpAsset, ContentType::FacebookPost));
 
     TryPostServer::actingAs($this->user)->tool(UpdatePostTool::class, [
         'post_id' => $mcpPost->id,
@@ -444,7 +444,7 @@ test('an upload stores the dimensions measured from its bytes', function () {
 test('a facebook story schedules an image of any ratio, fitted into the frame at publish', function (int $width, int $height) {
     $facebook = SocialAccount::factory()->facebook()->create(['workspace_id' => $this->workspace->id]);
     $upload = uploadAspectTestImage($this->user, $width, $height);
-    $post = aspectTestPost($this->workspace, $this->user, $facebook, $upload, ContentType::FacebookStory);
+    $post = approveRevision(aspectTestPost($this->workspace, $this->user, $facebook, $upload, ContentType::FacebookStory));
 
     $this->actingAs($this->user)->put(route('app.posts.update', $post), [
         'status' => Status::Scheduled->value,

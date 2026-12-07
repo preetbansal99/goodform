@@ -156,11 +156,11 @@ return [
         ],
 
         'ollama' => [
-            'driver' => 'ollama',
+            'driver' => 'openai-compatible',
             'key' => env('OLLAMA_API_KEY', ''),
-            'url' => env('OLLAMA_URL', 'http://localhost:11434'),
+            'url' => env('OLLAMA_URL') ?: 'http://127.0.0.1:11434/v1',
             'models' => [
-                'text' => ['default' => env('OLLAMA_TEXT_MODEL')],
+                'text' => ['default' => env('OLLAMA_TEXT_MODEL') ?: 'qwen3:8b'],
                 'embeddings' => ['default' => env('OLLAMA_EMBEDDINGS_MODEL')],
             ],
         ],

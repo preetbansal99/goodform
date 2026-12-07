@@ -81,6 +81,7 @@ return [
             'stale_idea_order' => 'تغيرت الأفكار منذ تحميل الصفحة. حدّث الصفحة وحاول مجددًا.',
             'move_failed' => 'تعذّر نقل هذه الفكرة. حدّث الصفحة وحاول مجددًا.',
             'generate_failed' => 'تعذر إنشاء الأفكار. حاول مرة أخرى.',
+            'chatgpt_connect' => 'اربط ChatGPT في Brain Studio لإنشاء الأفكار.',
         ],
     ],
     'templates' => [

@@ -1196,6 +1196,13 @@ return [
             'request' => 'Pedir aprovação',
             'request_hint' => 'Envie esta publicação para revisão.',
             'approved' => 'Aprovada',
+            'publishing_details' => 'Detalhes da publicação',
+            'yes' => 'Sim',
+            'no' => 'Não',
+            'first_comment' => 'Primeiro comentário',
+            'thread_replies' => 'Respostas da sequência',
+            'alt_text' => 'Texto alternativo',
+            'user_tags' => 'Pessoas marcadas',
             'checks' => [
                 'evidence' => 'Verifiquei os fatos e as afirmações.',
                 'voice' => 'A mensagem combina com o público e o tom.',

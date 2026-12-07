@@ -24,12 +24,9 @@ test('english community group copy is community', function () {
     expect(__('sidebar.support.community'))->toBe('Community');
 });
 
-test('the support menu opens crisp only on cloud', function () {
+test('the support menu shows help center and changelog without crisp chat', function () {
     expect(file_get_contents(resource_path('js/components/WorkspaceMenuContent.vue')))
-        ->toContain('page.props.selfHosted === false')
-        ->toContain('openSupportChat');
-
-    expect(file_get_contents(resource_path('js/lib/supportChat.ts')))
-        ->toContain("['do', 'chat:show']")
-        ->toContain("['do', 'chat:open']");
+        ->toContain('sidebar-support-help-center')
+        ->toContain('sidebar-support-changelog')
+        ->not->toContain('openSupportChat');
 });

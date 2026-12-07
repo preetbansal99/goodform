@@ -66,7 +66,16 @@ test('a reply with only media is valid and an empty reply is not', function () {
 
     $post = threadReplyMediaPost($this, [['text' => '', 'media' => [MediaItem::fromMedia($image)->toArray()]]], status: 'scheduled');
 
-    expect($post->status)->toBe(PostStatus::Scheduled);
+    expect($post->status)->toBe(PostStatus::PendingApproval)
+        ->and($post->approved_revision)->toBeNull();
+
+    approveRevision($post);
+    UpdatePost::execute($this->workspace, $post->refresh(), [
+        'status' => PostStatus::Scheduled->value,
+        'scheduled_at' => now()->addDay()->toIso8601String(),
+    ], $this->user);
+
+    expect($post->fresh()->status)->toBe(PostStatus::Scheduled);
 
     expect(fn () => threadReplyMediaPost($this, [['text' => ' ', 'media' => []]], status: 'scheduled'))
         ->toThrow(ValidationException::class, __('posts.form.thread.reply_empty'));

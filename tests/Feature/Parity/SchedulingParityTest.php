@@ -2,9 +2,11 @@
 
 declare(strict_types=1);
 
+use App\Actions\Post\Approval\ApprovePost;
 use App\Actions\Post\BuildPublishPageProps;
 use App\Actions\Post\Queue\ListFreeQueueSlots;
 use App\Actions\Post\Queue\ReflowChannelQueue;
+use App\Actions\Post\UpdatePost;
 use App\Actions\Post\UpdatePostRecurrence;
 use App\Enums\Post\QueuePosition;
 use App\Enums\Post\ScheduleMode;
@@ -28,6 +30,7 @@ use App\Mcp\Tools\SocialAccount\ReorderQueueTool;
 use App\Mcp\Tools\SocialAccount\UpdatePostingScheduleTool;
 use App\Models\Post;
 use App\Models\SocialAccount;
+use App\Models\User;
 use App\Models\Workspace;
 use App\Support\PostingSchedule;
 use App\Support\RandomMinute;
@@ -50,6 +53,20 @@ function schedulingParitySnapshot(Post $post): array
 function schedulingParityDraft(SocialAccount $account, string $workspaceId, string $userId): Post
 {
     return Post::factory()->forAccount($account, ContentType::LinkedInPost)->draft()->create(['workspace_id' => $workspaceId, 'user_id' => $userId, 'content' => 'Parity draft']);
+}
+
+function schedulingParityQueueAfterApproval(Post $post, User $approver): Post
+{
+    $post = Post::query()
+        ->with(['socialAccount', 'workspace', 'approvalRequestedBy', 'user'])
+        ->findOrFail($post->id);
+    $position = $post->approval_queue_position;
+    ApprovePost::execute($post, $approver, $post->review_revision, postApprovalChecks());
+
+    return UpdatePost::execute($post->workspace, $post->fresh(), [
+        'status' => 'scheduled',
+        'queue' => $position->value,
+    ], $approver)['post']->fresh();
 }
 
 beforeEach(function () {
@@ -80,12 +97,19 @@ test('queue next through the api and the mcp batch tool takes the first two free
         'destinations' => [$this->destination],
     ])->assertOk();
 
-    $posts = Post::query()->where('workspace_id', $this->workspace->id)->orderBy('scheduled_at')->get();
+    $posts = Post::query()->where('workspace_id', $this->workspace->id)->get();
 
     expect($posts)->toHaveCount(2)
         ->and($posts->pluck('schedule_mode')->unique()->all())->toBe([ScheduleMode::Queue])
-        ->and($posts->pluck('status')->unique()->all())->toBe([Status::Scheduled])
-        ->and($posts[0]->scheduled_at->lt($posts[1]->scheduled_at))->toBeTrue();
+        ->and($posts->pluck('status')->unique()->all())->toBe([Status::PendingApproval])
+        ->and($posts->pluck('approval_queue_position')->unique()->all())->toBe([QueuePosition::Next])
+        ->and($posts->pluck('scheduled_at')->unique()->all())->toBe([null]);
+
+    $queued = $posts->sortBy('created_at')->values()->map(fn (Post $post): Post => schedulingParityQueueAfterApproval($post, $this->user));
+
+    expect($queued->pluck('schedule_mode')->unique()->all())->toBe([ScheduleMode::Queue])
+        ->and($queued->pluck('status')->unique()->all())->toBe([Status::Scheduled])
+        ->and($queued[0]->scheduled_at->lt($queued[1]->scheduled_at))->toBeTrue();
 });
 
 test('queue top through the api and the mcp batch tool puts the new post first', function () {
@@ -109,6 +133,14 @@ test('queue top through the api and the mcp batch tool puts the new post first',
         'queue' => 'top',
         'destinations' => [$this->destination],
     ])->assertOk();
+
+    $pending = collect(['Next from the API', 'Top from the API', 'Top from MCP'])
+        ->map(fn (string $content): Post => Post::query()->where('workspace_id', $this->workspace->id)->where('content', $content)->sole());
+
+    expect($pending->pluck('status')->unique()->all())->toBe([Status::PendingApproval])
+        ->and($pending->pluck('approval_queue_position')->all())->toBe([QueuePosition::Next, QueuePosition::Top, QueuePosition::Top]);
+
+    $pending->each(fn (Post $post) => schedulingParityQueueAfterApproval($post, $this->user));
 
     $ordered = Post::query()->where('workspace_id', $this->workspace->id)->orderBy('scheduled_at')->pluck('content')->all();
 
@@ -161,6 +193,14 @@ test('the single-post mcp create tool queues next like the api', function () {
     $viaMcp = Post::query()->where('content', 'Queued via MCP')->sole();
 
     expect(schedulingParitySnapshot($viaApi))->toEqual(schedulingParitySnapshot($viaMcp))
+        ->and($viaMcp->status)->toBe(Status::PendingApproval)
+        ->and($viaMcp->schedule_mode)->toBe(ScheduleMode::Queue)
+        ->and($viaMcp->approval_queue_position)->toBe(QueuePosition::Next);
+
+    $viaApi = schedulingParityQueueAfterApproval($viaApi, $this->user);
+    $viaMcp = schedulingParityQueueAfterApproval($viaMcp, $this->user);
+
+    expect(schedulingParitySnapshot($viaApi))->toEqual(schedulingParitySnapshot($viaMcp))
         ->and($viaMcp->status)->toBe(Status::Scheduled)
         ->and($viaMcp->schedule_mode)->toBe(ScheduleMode::Queue)
         ->and($viaApi->scheduled_at->lt($viaMcp->scheduled_at))->toBeTrue();
@@ -187,7 +227,7 @@ test('a custom time scheduled through the api and the single-post mcp create too
     $viaMcp = Post::query()->where('content', 'Custom via MCP')->sole();
 
     expect(schedulingParitySnapshot($viaApi))->toEqual(schedulingParitySnapshot($viaMcp))
-        ->and($viaMcp->status)->toBe(Status::Scheduled)
+        ->and($viaMcp->status)->toBe(Status::PendingApproval)
         ->and($viaMcp->schedule_mode)->toBe(ScheduleMode::Custom)
         ->and($viaMcp->scheduled_at->equalTo($when))->toBeTrue();
 });
@@ -212,8 +252,8 @@ test('queue with a custom time is refused with the same message by the api and t
 });
 
 test('scheduling an existing draft at a custom time through the api and the mcp update tool is stored the same way', function () {
-    $viaApi = schedulingParityDraft($this->account, $this->workspace->id, $this->user->id);
-    $viaMcp = schedulingParityDraft($this->account, $this->workspace->id, $this->user->id);
+    $viaApi = approveRevision(schedulingParityDraft($this->account, $this->workspace->id, $this->user->id));
+    $viaMcp = approveRevision(schedulingParityDraft($this->account, $this->workspace->id, $this->user->id));
     $when = Carbon::now()->addDays(2)->startOfHour()->utc();
 
     $this->withHeaders(parityApi($this->token))->putJson(route('api.posts.update', $viaApi), [
@@ -234,9 +274,9 @@ test('scheduling an existing draft at a custom time through the api and the mcp 
 });
 
 test('queueing an existing draft through the api, the mcp update tool and the mcp publish tool all take free slots', function () {
-    $viaApi = schedulingParityDraft($this->account, $this->workspace->id, $this->user->id);
-    $viaUpdate = schedulingParityDraft($this->account, $this->workspace->id, $this->user->id);
-    $viaPublish = schedulingParityDraft($this->account, $this->workspace->id, $this->user->id);
+    $viaApi = approveRevision(schedulingParityDraft($this->account, $this->workspace->id, $this->user->id));
+    $viaUpdate = approveRevision(schedulingParityDraft($this->account, $this->workspace->id, $this->user->id));
+    $viaPublish = approveRevision(schedulingParityDraft($this->account, $this->workspace->id, $this->user->id));
 
     $this->withHeaders(parityApi($this->token))->putJson(route('api.posts.update', $viaApi), [
         'status' => 'scheduled',
@@ -262,8 +302,8 @@ test('queueing an existing draft through the api, the mcp update tool and the mc
 });
 
 test('publishing at a custom time through the api and the mcp publish tool is stored the same way', function () {
-    $viaApi = schedulingParityDraft($this->account, $this->workspace->id, $this->user->id);
-    $viaMcp = schedulingParityDraft($this->account, $this->workspace->id, $this->user->id);
+    $viaApi = approveRevision(schedulingParityDraft($this->account, $this->workspace->id, $this->user->id));
+    $viaMcp = approveRevision(schedulingParityDraft($this->account, $this->workspace->id, $this->user->id));
     $when = Carbon::now()->addDays(4)->startOfHour()->utc();
 
     $this->withHeaders(parityApi($this->token))->putJson(route('api.posts.update', $viaApi), [
@@ -301,7 +341,7 @@ test('queue_slot stores a queue post in that free slot on the api and the mcp to
 
     expect($posts->map(fn (Post $post) => $post->scheduled_at->toIso8601ZuluString())->all())->toBe([$slots[2], $slots[4]])
         ->and($posts->pluck('schedule_mode')->unique()->all())->toBe([ScheduleMode::Queue])
-        ->and($posts->pluck('status')->unique()->all())->toBe([Status::Scheduled]);
+        ->and($posts->pluck('status')->unique()->all())->toBe([Status::PendingApproval]);
 });
 
 test('queue_slot on a slot already taken is refused with the web message on the api and the mcp tool', function () {
@@ -462,7 +502,7 @@ test('free slots stop at the queue horizon and every listed slot is accepted by 
         ->and(Carbon::parse(last($api))->lessThanOrEqualTo(now()->addDays(BuildPublishPageProps::MAX_QUEUE_DAYS)))->toBeTrue();
 
     $posts = collect(range(0, 1))->map(function (): Post {
-        $post = schedulingParityDraft($this->account, $this->workspace->id, $this->user->id);
+        $post = approveRevision(schedulingParityDraft($this->account, $this->workspace->id, $this->user->id));
         $post->update(['status' => Status::Scheduled, 'schedule_mode' => ScheduleMode::Custom, 'scheduled_at' => now()->addDays(3)->setTime(10, 7)]);
 
         return $post;
@@ -558,7 +598,7 @@ test('reordering with ids that are not the head of the queue is refused with the
 test('moving a scheduled post onto a free slot through the web, the api and the mcp tool makes it a queue post there', function () {
     $slots = collect($this->account->posting_schedule->nextSlots(now()->addMinute(), 'UTC', 6));
     $posts = collect(range(0, 2))->map(function (int $index): Post {
-        $post = schedulingParityDraft($this->account, $this->workspace->id, $this->user->id);
+        $post = approveRevision(schedulingParityDraft($this->account, $this->workspace->id, $this->user->id));
         $post->update(['status' => Status::Scheduled, 'schedule_mode' => ScheduleMode::Custom, 'scheduled_at' => now()->addDays(9 + $index)->setTime(10, 7)]);
 
         return $post;

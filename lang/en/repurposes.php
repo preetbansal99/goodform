@@ -20,7 +20,7 @@ return [
     'publish_modes' => [
         'publish' => 'Publish automatically',
 
-        'publish_hint' => 'Each new post is scheduled the moment it is found.',
+        'publish_hint' => 'Each new post is queued for approval the moment it is found.',
 
         'draft' => 'Create as draft',
 
@@ -127,6 +127,7 @@ return [
         'statuses' => [
             'pending' => 'Queued',
             'processing' => 'Processing',
+            'pending_approval' => 'Pending approval',
             'published' => 'Replicated',
             'drafted' => 'Drafted',
             'skipped' => 'Skipped',

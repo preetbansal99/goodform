@@ -43,8 +43,10 @@ test('single create with queue next queues the post on a slot', function () {
         'content_type' => ContentType::LinkedInPost->value,
     ]);
 
-    $response->assertCreated()->assertJsonPath('schedule_mode', ScheduleMode::Queue->value);
-    expect($response->json('scheduled_at'))->not->toBeNull();
+    $response->assertCreated()
+        ->assertJsonPath('status', PostStatus::PendingApproval->value)
+        ->assertJsonPath('schedule_mode', ScheduleMode::Queue->value);
+    expect($response->json('scheduled_at'))->toBeNull();
 });
 
 test('batch create with queue next queues each post', function () {
@@ -55,8 +57,10 @@ test('batch create with queue next queues each post', function () {
         'destinations' => [['social_account_id' => $this->channel->id, 'content_type' => ContentType::LinkedInPost->value]],
     ]);
 
-    $response->assertCreated()->assertJsonPath('posts.0.schedule_mode', ScheduleMode::Queue->value);
-    expect($response->json('posts.0.scheduled_at'))->not->toBeNull();
+    $response->assertCreated()
+        ->assertJsonPath('posts.0.status', PostStatus::PendingApproval->value)
+        ->assertJsonPath('posts.0.schedule_mode', ScheduleMode::Queue->value);
+    expect($response->json('posts.0.scheduled_at'))->toBeNull();
 });
 
 test('update with queue next queues a draft', function () {
@@ -66,6 +70,7 @@ test('update with queue next queues a draft', function () {
         'scheduled_at' => null,
         'content' => 'Draft',
     ]);
+    approveRevision($post);
 
     $response = $this->withHeaders($this->headers)->putJson(route('api.posts.update', $post), [
         'status' => 'scheduled',
@@ -83,6 +88,7 @@ test('update with queue next and a null scheduled_at keeps the slot of a queued 
         'scheduled_at' => null,
         'content' => 'Draft',
     ]);
+    approveRevision($post);
     $this->withHeaders($this->headers)->putJson(route('api.posts.update', $post), [
         'status' => 'scheduled',
         'queue' => 'next',

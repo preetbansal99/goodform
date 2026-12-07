@@ -10,13 +10,16 @@ use App\Dto\MediaItem;
 use App\Enums\Post\QueuePosition;
 use App\Enums\Post\Status;
 use App\Enums\PostPlatform\ContentType;
+use App\Models\Media;
 use App\Models\SocialAccount;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Rules\ContentFitsPlatformLimits;
 use App\Rules\ContentTypeCompatibleWithMedia;
 use App\Rules\PostContentFitsMaxLength;
+use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -114,7 +117,7 @@ class PostCompositionValidator
         foreach ($composition['destinations'] as &$destination) {
             foreach ($destination['media'] as &$media) {
                 $asset = $assets->get(data_get($media, 'id'));
-                if (! $asset || $asset->path !== data_get($media, 'path') || $asset->url !== data_get($media, 'url')) {
+                if (! $asset || $asset->path !== data_get($media, 'path') || ! self::matchesAssetUrl($asset, data_get($media, 'url'))) {
                     continue;
                 }
 
@@ -195,7 +198,7 @@ class PostCompositionValidator
                         continue;
                     }
 
-                    if ($asset->url !== data_get($media, 'url')) {
+                    if (! self::matchesAssetUrl($asset, data_get($media, 'url'))) {
                         $validator->errors()->add("{$key}.media.{$mediaIndex}.url", trans('validation.in', ['attribute' => 'media URL']));
                     }
                 }
@@ -269,6 +272,32 @@ class PostCompositionValidator
         }
 
         return $composition;
+    }
+
+    private static function matchesAssetUrl(Media $asset, mixed $submittedUrl): bool
+    {
+        if (! is_string($submittedUrl) || $submittedUrl === '') {
+            return false;
+        }
+
+        $expectedUrl = $asset->url;
+
+        if ($submittedUrl === $expectedUrl) {
+            return true;
+        }
+
+        if (! Media::usesLocalTemporaryUrl()) {
+            return false;
+        }
+
+        $submittedPath = parse_url($submittedUrl, PHP_URL_PATH);
+        $expectedPath = parse_url($expectedUrl, PHP_URL_PATH);
+
+        if (! is_string($submittedPath) || ! is_string($expectedPath) || $submittedPath !== $expectedPath) {
+            return false;
+        }
+
+        return URL::hasValidSignature(Request::create($submittedUrl), absolute: false);
     }
 
     /**

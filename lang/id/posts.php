@@ -1196,6 +1196,13 @@ return [
             'request' => 'Minta persetujuan',
             'request_hint' => 'Kirim postingan ini untuk ditinjau.',
             'approved' => 'Disetujui',
+            'publishing_details' => 'Detail penerbitan',
+            'yes' => 'Ya',
+            'no' => 'Tidak',
+            'first_comment' => 'Komentar pertama',
+            'thread_replies' => 'Balasan utas',
+            'alt_text' => 'Teks alt',
+            'user_tags' => 'Orang yang di-tag',
             'checks' => [
                 'evidence' => 'Saya sudah memeriksa fakta dan klaim.',
                 'voice' => 'Pesannya sesuai dengan audiens dan gaya bahasa.',

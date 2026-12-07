@@ -43,6 +43,13 @@ test('youtube description checks effective web metadata before scheduling or pub
 
     if ($allowed) {
         $response->assertSessionHasNoErrors();
+        expect($post->fresh()->status)->toBe(Status::PendingApproval);
+        Queue::assertNotPushed(PublishPost::class);
+
+        $fresh = approveRevision($post->fresh());
+
+        $this->actingAs($this->user)->put(route('app.posts.update', $fresh), [...$data, 'media' => $fresh->media])
+            ->assertSessionHasNoErrors();
         expect($post->fresh()->status->value)->toBe($status);
 
         if ($status === Status::Publishing->value) {
@@ -1037,11 +1044,11 @@ test('publishing a google business post with a url-needing cta and no url is rej
 
 test('scheduling a channel post without content_type keeps its stored type', function () {
     $account = SocialAccount::factory()->linkedin()->create(['workspace_id' => $this->workspace->id]);
-    $post = Post::factory()->forAccount($account)->create([
+    $post = approveRevision(Post::factory()->forAccount($account)->create([
         'user_id' => $this->user->id,
-        'content' => 'Ready',
+        'content' => 'Ready to go',
         'status' => Status::Draft,
-    ]);
+    ]));
     $scheduledAt = now()->addDay()->startOfMinute();
 
     $this->actingAs($this->user)->put(route('app.posts.update', $post), [

@@ -534,9 +534,9 @@ test('store post schedules each selected account independently', function () {
             'content_type' => ContentType::LinkedInPost->value,
             'meta' => [],
         ])->all(),
-    ])->assertRedirect(route('app.posts.index', ['tab' => 'queue']));
+    ])->assertRedirect(route('app.posts.index', ['tab' => 'approvals']));
 
-    expect(Post::where('workspace_id', $this->workspace->id)->where('status', PostStatus::Scheduled)->count())->toBe(2);
+    expect(Post::where('workspace_id', $this->workspace->id)->where('status', PostStatus::PendingApproval)->count())->toBe(2);
     expect(Post::where('workspace_id', $this->workspace->id)->pluck('scheduled_at')->unique())->toHaveCount(1);
 });
 
@@ -840,13 +840,13 @@ test('publish now updates scheduled_at to current time', function () {
     Mail::fake();
     $this->freezeTime();
 
-    $post = Post::factory()->forAccount($this->socialAccount)->create([
+    $post = approveRevision(Post::factory()->forAccount($this->socialAccount)->create([
         'workspace_id' => $this->workspace->id,
         'user_id' => $this->user->id,
         'status' => PostStatus::Draft,
         'content' => 'Test content',
         'scheduled_at' => now()->addDays(7),
-    ]);
+    ]));
 
     $response = $this->actingAs($this->user)->from(route('app.posts.index'))->put(route('app.posts.update', $post), [
         'status' => 'publishing',
@@ -864,13 +864,13 @@ test('publish now is allowed when the draft has no scheduled_at', function () {
     Bus::fake();
     $this->freezeTime();
 
-    $post = Post::factory()->forAccount($this->socialAccount)->create([
+    $post = approveRevision(Post::factory()->forAccount($this->socialAccount)->create([
         'workspace_id' => $this->workspace->id,
         'user_id' => $this->user->id,
         'status' => PostStatus::Draft,
         'content' => 'Test content',
         'scheduled_at' => null,
-    ]);
+    ]));
 
     $this->actingAs($this->user)->put(route('app.posts.update', $post), [
         'status' => 'publishing',
@@ -919,13 +919,13 @@ test('update rejects scheduled status without a future scheduled_at', function (
 test('update accepts scheduled status reusing an existing future scheduled_at', function () {
     $scheduledAt = now()->addDay()->startOfSecond();
 
-    $post = Post::factory()->forAccount($this->socialAccount)->create([
+    $post = approveRevision(Post::factory()->forAccount($this->socialAccount)->create([
         'workspace_id' => $this->workspace->id,
         'user_id' => $this->user->id,
         'status' => PostStatus::Draft,
         'scheduled_at' => $scheduledAt,
         'content' => 'Test content',
-    ]);
+    ]));
 
     $this->actingAs($this->user)->put(route('app.posts.update', $post), [
         'status' => 'scheduled',
@@ -941,13 +941,13 @@ test('update accepts scheduled status reusing an existing future scheduled_at', 
 test('update schedules an unscheduled draft with an explicit future scheduled_at', function () {
     $scheduledAt = now()->addDay()->startOfSecond();
 
-    $post = Post::factory()->forAccount($this->socialAccount)->create([
+    $post = approveRevision(Post::factory()->forAccount($this->socialAccount)->create([
         'workspace_id' => $this->workspace->id,
         'user_id' => $this->user->id,
         'status' => PostStatus::Draft,
         'scheduled_at' => null,
         'content' => 'Test content',
-    ]);
+    ]));
 
     $this->actingAs($this->user)->put(route('app.posts.update', $post), [
         'status' => 'scheduled',
@@ -1393,12 +1393,12 @@ test('the post details deep link does not expose a post from another workspace',
 });
 
 test('update post goes back to the queue after publishing without opening the post details', function () {
-    $post = Post::factory()->forAccount($this->socialAccount)->create([
+    $post = approveRevision(Post::factory()->forAccount($this->socialAccount)->create([
         'workspace_id' => $this->workspace->id,
         'user_id' => $this->user->id,
         'status' => PostStatus::Draft,
         'content' => 'Test',
-    ]);
+    ]));
 
     $response = $this->actingAs($this->user)->from(route('app.posts.index'))->put(route('app.posts.update', $post), [
         'status' => 'publishing',
@@ -1770,7 +1770,7 @@ test('a post saved with no page to return to lands on the app home', function ()
     ])->assertRedirect(route('app.home'));
 });
 
-test('every way of scheduling from the editor lands on the queue tab', function (array $schedule) {
+test('every way of requesting approval from the editor lands on the approvals tab', function (array $schedule) {
     $this->socialAccount->update(['posting_schedule' => PostingSchedule::empty()->withTime(1, '10:00')]);
 
     $this->actingAs($this->user)
@@ -1782,7 +1782,7 @@ test('every way of scheduling from the editor lands on the queue tab', function 
             'destinations' => [['social_account_id' => $this->socialAccount->id, 'content_type' => ContentType::LinkedInPost->value, 'meta' => []]],
         ])
         ->assertSessionHasNoErrors()
-        ->assertRedirect(route('app.posts.index', ['tab' => 'queue']));
+        ->assertRedirect(route('app.posts.index', ['tab' => 'approvals']));
 })->with([
     'now' => [['status' => 'publishing']],
     'next free slot' => [['status' => 'scheduled', 'queue' => 'next']],
@@ -1791,7 +1791,7 @@ test('every way of scheduling from the editor lands on the queue tab', function 
 ]);
 
 test('scheduling an existing post from the editor lands on the queue tab', function () {
-    $post = draftTabPost($this);
+    $post = approveRevision(draftTabPost($this));
 
     $this->actingAs($this->user)
         ->from(route('app.posts.index', ['tab' => 'drafts', 'edit' => $post->id]))

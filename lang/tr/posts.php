@@ -1196,6 +1196,13 @@ return [
             'request' => 'Onay iste',
             'request_hint' => 'Bu gönderiyi incelemeye gönder.',
             'approved' => 'Onaylandı',
+            'publishing_details' => 'Yayınlama ayrıntıları',
+            'yes' => 'Evet',
+            'no' => 'Hayır',
+            'first_comment' => 'İlk yorum',
+            'thread_replies' => 'Zincir yanıtları',
+            'alt_text' => 'Alternatif metin',
+            'user_tags' => 'Etiketlenen kişiler',
             'checks' => [
                 'evidence' => 'Gerçekleri ve iddiaları doğruladım.',
                 'voice' => 'Mesaj kitleye ve üsluba uygun.',

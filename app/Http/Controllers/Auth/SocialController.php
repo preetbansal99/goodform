@@ -57,6 +57,13 @@ class SocialController extends Controller
         }
     }
 
+    protected function ensureProviderCredentials(string $driver, string $messageKey): void
+    {
+        if (blank(config("services.{$driver}.client_id")) || blank(config("services.{$driver}.client_secret"))) {
+            throw new ConnectFlowException($messageKey, $this->platform);
+        }
+    }
+
     public function disconnect(Request $request, SocialAccount $account): RedirectResponse
     {
         $workspace = $request->user()->currentWorkspace;

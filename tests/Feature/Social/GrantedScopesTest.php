@@ -373,7 +373,7 @@ test('a YouTube grant with an alternative upload scope connects and schedules a 
         'destinations' => [['social_account_id' => $channel->id, 'content_type' => ContentType::YouTubeShort->value]],
     ])->assertSessionHasNoErrors();
 
-    expect(Post::query()->whereBelongsTo($channel, 'socialAccount')->sole()->status)->toBe(Status::Scheduled);
+    expect(Post::query()->whereBelongsTo($channel, 'socialAccount')->sole()->status)->toBe(Status::PendingApproval);
 })->with(['youtube.force-ssl', 'youtube', 'youtubepartner']);
 
 test('a reconnect that left out the publish scope keeps the account as it was', function () {

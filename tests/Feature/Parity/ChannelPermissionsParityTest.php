@@ -84,6 +84,7 @@ test('scheduling to several channels refuses only the one that lacks the publish
 test('a channel missing only analytics scopes still schedules on the web, api and mcp', function (string $surface) {
     $post = pollParityPost(ContentType::XPost);
     $post->socialAccount->update(['scopes' => ['tweet.write']]);
+    $post = approveRevision($post);
 
     $response = pollParityUpdate($surface, $post, [
         'status' => Status::Scheduled->value,

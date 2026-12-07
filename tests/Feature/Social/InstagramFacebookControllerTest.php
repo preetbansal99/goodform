@@ -21,6 +21,11 @@ beforeEach(function () {
 });
 
 test('instagram-facebook authorize url reopens the page selection', function () {
+    config([
+        'services.facebook.client_id' => 'test-facebook-client-id',
+        'services.facebook.client_secret' => 'test-facebook-client-secret',
+    ]);
+
     $response = $this->actingAs($this->user)->get(route('app.social.instagram-facebook.connect'));
 
     expect(urldecode((string) $response->headers->get('Location')))
@@ -29,6 +34,11 @@ test('instagram-facebook authorize url reopens the page selection', function () 
 });
 
 test('instagram-facebook connect redirects to oauth provider', function () {
+    config([
+        'services.facebook.client_id' => 'test-facebook-client-id',
+        'services.facebook.client_secret' => 'test-facebook-client-secret',
+    ]);
+
     $driverMock = Mockery::mock();
     $driverMock->shouldReceive('usingGraphVersion')->andReturnSelf();
     $driverMock->shouldReceive('setScopes')->andReturnSelf();
@@ -121,8 +131,32 @@ test('instagram-facebook callback follows accounts pagination and shows picker',
     Http::assertSentCount(7); // /me + /me/permissions + 2 accounts pages + /me/businesses + 2 IG lookups
 });
 
+test('instagram-facebook connect requires Facebook credentials outside the Mac pilot', function () {
+    config([
+        'goodform_pilot.enabled' => false,
+        'services.facebook.client_id' => 'test-facebook-client-id',
+        'services.facebook.client_secret' => '',
+    ]);
+
+    Socialite::shouldReceive('driver')->never();
+
+    $finish = route('app.social.connect.show', Platform::InstagramFacebook);
+
+    $this->actingAs($this->user)->get(route('app.social.instagram-facebook.connect'))->assertRedirect($finish);
+    $this->get($finish)->assertInertia(fn (AssertableInertia $page) => $page
+        ->component('accounts/ConnectFinish')
+        ->where('platform', Platform::InstagramFacebook->value)
+        ->where('state', 'setup_required')
+        ->where('instagramSetupUrl', null)
+        ->where('identities', []));
+});
+
 test('instagram-facebook callback connects page when first accounts response is empty', function () {
-    config(['trypost.platforms.instagram-facebook.scopes' => ['pages_show_list', 'pages_read_engagement', 'instagram_basic', 'instagram_content_publish']]);
+    config([
+        'services.facebook.client_id' => 'test-facebook-client-id',
+        'services.facebook.client_secret' => 'test-facebook-client-secret',
+        'trypost.platforms.instagram-facebook.scopes' => ['pages_show_list', 'pages_read_engagement', 'instagram_basic', 'instagram_content_publish'],
+    ]);
 
     $redirect = $this->actingAs($this->user)->get(route('app.social.instagram-facebook.connect'));
     $redirect->assertRedirect();
