@@ -29,10 +29,15 @@ class StripeEventListener
 {
     public function handle(WebhookHandled $event): void
     {
+        $eventId = data_get($event->payload, 'id');
+        $claimed = false;
+
         try {
-            if ($this->alreadyProcessed(data_get($event->payload, 'id'))) {
+            if (! $this->claimEvent($eventId)) {
                 return;
             }
+
+            $claimed = filled($eventId);
 
             $type = data_get($event->payload, 'type');
             $stripeCustomerId = data_get($event->payload, 'data.object.customer');
@@ -55,6 +60,10 @@ class StripeEventListener
                 default => null,
             };
         } catch (Throwable $e) {
+            if ($claimed) {
+                $this->releaseEvent($eventId);
+            }
+
             Log::error("Stripe webhook error: {$e->getMessage()}", [
                 'exception' => $e,
                 'payload' => $event->payload,
@@ -146,13 +155,20 @@ class StripeEventListener
      * a given event id returns false here — every side effect further down
      * (plan_id updates, PostHog dispatches) only ever runs once per event.
      */
-    private function alreadyProcessed(?string $eventId): bool
+    private function claimEvent(?string $eventId): bool
     {
         if (! $eventId) {
-            return false;
+            return true;
         }
 
-        return ! Cache::add("stripe_webhook_event:{$eventId}", true, now()->addDay());
+        return Cache::add("stripe_webhook_event:{$eventId}", true, now()->addDay());
+    }
+
+    private function releaseEvent(?string $eventId): void
+    {
+        if ($eventId) {
+            Cache::forget("stripe_webhook_event:{$eventId}");
+        }
     }
 
     /**

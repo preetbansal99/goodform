@@ -70,6 +70,7 @@ export interface ComposerInitialPost {
 }
 
 export interface ComposerInitialDraft {
+    files?: File[];
     content: string;
     media: MediaItem[];
     scheduled_at: string | null;

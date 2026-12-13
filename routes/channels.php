@@ -2,10 +2,13 @@
 
 declare(strict_types=1);
 
+use App\Broadcasting\AgentRunChannel;
 use App\Broadcasting\PostChannel;
 use App\Broadcasting\WebhookLogChannel;
 use App\Broadcasting\WorkspaceChannel;
 use Illuminate\Support\Facades\Broadcast;
+
+Broadcast::channel('agent-run.{agentRun}', AgentRunChannel::class);
 
 Broadcast::channel('post.{post}', PostChannel::class);
 

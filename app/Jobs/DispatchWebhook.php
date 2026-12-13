@@ -38,6 +38,8 @@ class DispatchWebhook implements ShouldQueue
 
     public string $logId;
 
+    public string $createdAt;
+
     /**
      * @param  array<string, mixed>  $payload
      */
@@ -46,9 +48,11 @@ class DispatchWebhook implements ShouldQueue
         public string $eventType,
         public array $payload,
         public bool $force = false,
+        public ?string $originAgentRunId = null,
     ) {
         $this->onQueue('webhooks');
         $this->logId = (string) Str::uuid();
+        $this->createdAt = now()->toIso8601String();
     }
 
     public function handle(SafeHttpFetcher $safeHttp, WebhookService $webhooks): void
@@ -63,7 +67,7 @@ class DispatchWebhook implements ShouldQueue
             'id' => $this->logId,
             'type' => $this->eventType,
             'data' => $this->payload,
-            'created_at' => now()->toIso8601String(),
+            'created_at' => $this->createdAt,
         ];
 
         $signature = $webhooks->signature($body, $this->webhook->signing_secret);
@@ -95,9 +99,11 @@ class DispatchWebhook implements ShouldQueue
                 ->timeout(10)
                 ->withUserAgent(config('trypost.user_agent'))
                 ->asJson()
-                ->withHeaders([
+                ->withHeaders(array_filter([
                     'X-Webhook-Signature' => $signature,
-                ])
+                    'X-Goodform-Delivery-Id' => $this->logId,
+                    'X-Goodform-Origin-Run-Id' => $this->originAgentRunId,
+                ], static fn (mixed $value): bool => is_string($value) && $value !== ''))
                 ->withOptions(['stream' => true])
                 ->post($this->webhook->endpoint, $body);
         } catch (ConnectionException|RuntimeException $e) {

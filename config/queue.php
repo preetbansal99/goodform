@@ -46,6 +46,15 @@ return [
             'after_commit' => false,
         ],
 
+        'database_agents' => [
+            'driver' => 'database',
+            'connection' => env('DB_QUEUE_CONNECTION'),
+            'table' => env('DB_QUEUE_TABLE', 'jobs'),
+            'queue' => env('DB_AGENTS_QUEUE', 'agents'),
+            'retry_after' => (int) env('DB_AGENTS_QUEUE_RETRY_AFTER', 960),
+            'after_commit' => true,
+        ],
+
         'beanstalkd' => [
             'driver' => 'beanstalkd',
             'host' => env('BEANSTALKD_QUEUE_HOST', 'localhost'),

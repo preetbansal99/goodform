@@ -124,6 +124,7 @@ init_pilot_env() {
 
     pilot_env=(
         "PATH=$brew_prefix/opt/php@8.5/bin:$brew_prefix/bin:/usr/bin:/bin"
+        "PHP_CLI_SERVER_WORKERS=8"
         "APP_NAME=Goodform" "APP_URL=http://127.0.0.1:8946" "APP_ENV=local" "APP_DEBUG=false"
         "GOODFORM_MAC_PILOT=true" "SELF_HOSTED=true" "DB_CONNECTION=pgsql" "DB_HOST=$socket_dir"
         "DB_PORT=$pg_port" "DB_DATABASE=goodform_desktop" "DB_USERNAME=$(id -un)" "DB_PASSWORD="
@@ -143,7 +144,7 @@ resolve_queue_list() {
         $queues = [];
         foreach (config("horizon.defaults", []) as $supervisor) {
             foreach (($supervisor["queue"] ?? []) as $queue) {
-                if (is_string($queue) && $queue !== "" && !in_array($queue, $queues, true)) {
+                if (is_string($queue) && $queue !== "" && $queue !== "agents" && !in_array($queue, $queues, true)) {
                     $queues[] = $queue;
                 }
             }
@@ -214,6 +215,7 @@ main() {
     project_dir="$PWD"
     runtime_dir="$HOME/Library/Application Support/Goodform/Pilot"
     data_dir="$runtime_dir/postgres"
+    # Keep the PostgreSQL socket path short and free of spaces for PDO.
     socket_dir="/private/tmp/goodform-pilot-$(id -u)"
     pg_port=55436
     label_prefix="studio.goodform.pilot"
@@ -263,7 +265,8 @@ main() {
     queue_list="$(resolve_queue_list)"
 
     start_service web serve --host=127.0.0.1 --port=8946 --no-reload
-    start_service queue queue:work database --queue="$queue_list" --sleep=3
+    start_service queue queue:work database --queue="$queue_list" --sleep=3 --tries=3 --timeout=120 --memory=256
+    start_service queue-agents queue:work database_agents --queue=agents --sleep=3 --tries=1 --timeout=900 --memory=256
     start_service scheduler schedule:work
     start_service reverb reverb:start --host=127.0.0.1 --port=8080
 

@@ -11,6 +11,7 @@ use App\Enums\BrainRunStatus;
 use App\Enums\Post\CreatedVia;
 use App\Enums\Post\Status;
 use App\Exceptions\ChatGptPlanException;
+use App\Jobs\Agent\GenerateBrainDirections;
 use App\Models\GoodformBrainRun;
 use App\Models\GoodformChatGptConnection;
 use App\Models\Post;
@@ -164,7 +165,7 @@ class GoodformBrain
         ]);
     }
 
-    public static function generate(Workspace $workspace, GoodformBrainRun $run, string $acceptedHash): void
+    public static function generate(Workspace $workspace, GoodformBrainRun $run, string $acceptedHash, bool $background = false): void
     {
         if (! hash_equals($run->brief_hash, $acceptedHash)) {
             throw ValidationException::withMessages(['run' => 'Reload this brief and review the current context before generating.']);
@@ -194,6 +195,16 @@ class GoodformBrain
             throw ValidationException::withMessages(['run' => 'This brief was already started. Reload it to see its status.']);
         }
 
+        if ($background) {
+            GenerateBrainDirections::dispatch($run->id);
+
+            return;
+        }
+        self::finishGeneration($run, $configuration);
+    }
+
+    public static function finishGeneration(GoodformBrainRun $run, array $configuration): void
+    {
         try {
             $run->update([
                 'result' => self::validateResult(self::requestDirections($run, $configuration), $run),
@@ -201,7 +212,7 @@ class GoodformBrain
             ]);
         } catch (Throwable $exception) {
             $run->update(['status' => BrainRunStatus::Failed]);
-            Log::warning('Goodform Brain Studio generation failed.', ['run' => $run->id, 'exception' => $exception::class]);
+            Log::warning('Goodform Brain Studio generation failed.', ['run' => $run->id, 'exception' => $exception::class, 'fields' => $exception instanceof ValidationException ? array_keys($exception->errors()) : []]);
 
             $message = $exception instanceof ChatGptPlanException ? $exception->getMessage() : ($run->provider === ChatGptPlan::PROVIDER
                 ? 'ChatGPT could not generate directions. Check your plan usage or reconnect, then prepare a new brief.'
@@ -228,7 +239,7 @@ class GoodformBrain
                 $connection,
                 $connection->registration['client_id'],
                 $run->model,
-                new GoodformStrategist,
+                new GoodformStrategist(array_column($run->context()['evidence'], 'id')),
                 'goodform_brain_directions',
                 $prompt,
                 $imageUrl,
@@ -262,7 +273,7 @@ class GoodformBrain
             $post = CreatePosts::execute($workspace, $actor, [
                 'status' => Status::Draft->value,
                 'created_via' => CreatedVia::Web,
-                'content' => '<p>'.nl2br(e($candidate['publishable_text']), false).'</p>',
+                'content' => $candidate['publishable_text'],
                 'destinations' => [[
                     'social_account_id' => $channel->id,
                     'content_type' => $run->format->draftType($channel->platform)->value,

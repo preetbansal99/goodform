@@ -40,7 +40,9 @@ class IdeaGenerateController extends Controller
                     'message' => __('create.ideas.errors.chatgpt_connect'),
                 ], Response::HTTP_CONFLICT);
             }
-            $request->validate(['chatgpt_consent' => ['accepted']]);
+            if (! $connection->allows('ideas')) {
+                $request->validate(['chatgpt_consent' => ['accepted']]);
+            }
         }
 
         $context = [];

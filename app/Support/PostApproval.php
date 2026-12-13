@@ -36,6 +36,20 @@ class PostApproval
 
     private const array COMPOSITION_FIELDS = ['content', 'platform', 'social_account_id', 'content_type', 'meta', 'media'];
 
+    /**
+     * Single source of truth for every post field hashed by PostApproval::digest(),
+     * used by both the Approval UI contract and automated visibility invariant tests.
+     *
+     * @return array{composition: list<string>, excluded_meta_keys: list<string>}
+     */
+    public static function digestedFields(): array
+    {
+        return [
+            'composition' => self::COMPOSITION_FIELDS,
+            'excluded_meta_keys' => [...PostPlatformMetaRules::SYSTEM_KEYS, 'channel_name'],
+        ];
+    }
+
     public static function isRequired(string $requestedStatus, ?Post $post = null): bool
     {
         if (! in_array($requestedStatus, [PostStatus::Scheduled->value, PostStatus::Publishing->value], true)) {

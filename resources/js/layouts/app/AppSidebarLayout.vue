@@ -12,6 +12,8 @@ import AppSidebar from '@/components/AppSidebar.vue';
 import ChangelogDialog from '@/components/changelog/ChangelogDialog.vue';
 import ConnectChannelDialog from '@/components/channels/ConnectChannelDialog.vue';
 import CommandPalette from '@/components/command-palette/CommandPalette.vue';
+import AgentChatPanel from '@/components/goodform/AgentChatPanel.vue';
+import AgentRunDrawer from '@/components/goodform/AgentRunDrawer.vue';
 import GlobalPostComposer from '@/components/posts/composer/GlobalPostComposer.vue';
 import ReferralSourceSurvey from '@/components/ReferralSourceSurvey.vue';
 import Toast from '@/components/Toast.vue';
@@ -119,6 +121,8 @@ watch(isCompactViewport, (isCompact) => {
             </div>
         </SidebarInset>
     </SidebarProvider>
+    <AgentChatPanel />
+    <AgentRunDrawer />
     <GlobalPostComposer />
     <ConnectChannelDialog />
     <ChangelogDialog />

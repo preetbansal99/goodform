@@ -22,11 +22,13 @@ class IdeaGenerator implements Agent, HasStructuredOutput
         public string $audience,
         public ?string $notes = null,
         public bool $hasPostEvidence = false,
+        public ?string $task = null,
     ) {}
 
     public function instructions(): string
     {
         return view('prompts.ideas.generator', [
+            'task' => $this->task,
             'business' => $this->business,
             'audience' => $this->audience,
             'notes' => $this->notes,

@@ -6,7 +6,19 @@ namespace App\Mcp\Servers;
 
 use App\Enums\Mcp\Method;
 use App\Mcp\Methods\ListToolsWithSecuritySchemes;
+use App\Mcp\Resources\Goodform\BrandProfileResource;
+use App\Mcp\Resources\Goodform\LearningMemoryResource;
+use App\Mcp\Resources\Goodform\TrendsLatestResource;
 use App\Mcp\Tools\Analytics\GetAnalyticsPublicationTool;
+use App\Mcp\Tools\Goodform\CreateLearningExperimentTool;
+use App\Mcp\Tools\Goodform\GetAudienceInsightsTool;
+use App\Mcp\Tools\Goodform\GetBrandProfileTool;
+use App\Mcp\Tools\Goodform\GetLearningJournalTool;
+use App\Mcp\Tools\Goodform\PrepareBrainBriefTool;
+use App\Mcp\Tools\Goodform\RefreshTrendsTool;
+use App\Mcp\Tools\Goodform\RequestHumanReviewTool;
+use App\Mcp\Tools\Goodform\SearchTrendItemsTool;
+use App\Mcp\Tools\Goodform\UpdateBrandProfileTool;
 use App\Mcp\Tools\Analytics\GetAnalyticsReportTool;
 use App\Mcp\Tools\Analytics\GetChannelInsightsTool;
 use App\Mcp\Tools\Analytics\ListChannelPublicationsTool;
@@ -202,12 +214,26 @@ class TryPostServer extends Server
 
         GetWorkspaceTool::class,
 
+        GetBrandProfileTool::class,
+        UpdateBrandProfileTool::class,
+        SearchTrendItemsTool::class,
+        RefreshTrendsTool::class,
+        GetLearningJournalTool::class,
+        CreateLearningExperimentTool::class,
+        GetAudienceInsightsTool::class,
+        PrepareBrainBriefTool::class,
+        RequestHumanReviewTool::class,
+
         ListApiKeysTool::class,
         CreateApiKeyTool::class,
         DeleteApiKeyTool::class,
     ];
 
-    protected array $resources = [];
+    protected array $resources = [
+        BrandProfileResource::class,
+        TrendsLatestResource::class,
+        LearningMemoryResource::class,
+    ];
 
     protected array $prompts = [];
 

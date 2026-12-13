@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Link, useHttp } from '@inertiajs/vue3';
+import { Link, useHttp, usePage } from '@inertiajs/vue3';
 import {
     IconLoader2,
     IconRefresh,
@@ -99,6 +99,11 @@ onBeforeUnmount(() => {
     http.cancel();
 });
 
+const page = usePage();
+const allowIdeas = computed(
+    () =>
+        props.usesChatGptPlan && page.props.chatGptPermissions?.ideas === true,
+);
 const sharingContext = computed(
     () => http.include_brand_profile || Boolean(http.channel_id),
 );
@@ -114,7 +119,8 @@ const canSubmit = computed(
         (http.include_brand_profile ||
             (http.business.trim().length > 0 &&
                 http.audience.trim().length > 0)) &&
-        (!(sharingContext.value || props.usesChatGptPlan) ||
+        (allowIdeas.value ||
+            !(sharingContext.value || props.usesChatGptPlan) ||
             http.workspace_consent),
 );
 
@@ -261,7 +267,9 @@ const useIdea = (): void => {
                     </p>
 
                     <label
-                        v-if="usesChatGptPlan || sharingContext"
+                        v-if="
+                            !allowIdeas && (usesChatGptPlan || sharingContext)
+                        "
                         class="flex items-start gap-2 text-sm"
                     >
                         <input
@@ -417,7 +425,9 @@ const useIdea = (): void => {
                     </p>
 
                     <label
-                        v-if="usesChatGptPlan || sharingContext"
+                        v-if="
+                            !allowIdeas && (usesChatGptPlan || sharingContext)
+                        "
                         class="flex items-start gap-2 text-sm"
                     >
                         <input

@@ -29,7 +29,7 @@ test('start-pilot.sh passes macOS bash syntax check', function () {
     expect($process->getExitCode())->toBe(0, $process->getErrorOutput());
 });
 
-test('start-pilot.sh resolves all Horizon queues including broadcasts, rss-feeds, webhooks, media-adoption, posthog, and enabled platforms', function () {
+test('start-pilot.sh resolves the Horizon queues for the standard worker and leaves agents to their dedicated worker', function () {
     $scriptPath = base_path('desktop/macos/start-pilot.sh');
     $phpBin = PHP_BINARY;
     $projectDir = base_path();
@@ -54,14 +54,15 @@ BASH, [
     $expectedQueues = [];
     foreach (config('horizon.defaults', []) as $supervisor) {
         foreach (($supervisor['queue'] ?? []) as $queue) {
-            if (is_string($queue) && $queue !== '' && ! in_array($queue, $expectedQueues, true)) {
+            if (is_string($queue) && $queue !== '' && $queue !== 'agents' && ! in_array($queue, $expectedQueues, true)) {
                 $expectedQueues[] = $queue;
             }
         }
     }
 
     expect($resolvedQueues)->toBe($expectedQueues)
-        ->and($resolvedQueues)->toContain('default', 'posthog', 'broadcasts', 'webhooks', 'analytics', 'media-imports', 'media-adoption', 'rss-feeds');
+        ->and($resolvedQueues)->toContain('default', 'posthog', 'broadcasts', 'webhooks', 'analytics', 'media-imports', 'media-adoption', 'rss-feeds')
+        ->and($resolvedQueues)->not->toContain('agents');
 
     foreach (Platform::enabledQueues() as $platformQueue) {
         expect($resolvedQueues)->toContain($platformQueue);

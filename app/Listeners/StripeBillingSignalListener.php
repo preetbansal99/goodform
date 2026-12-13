@@ -32,6 +32,9 @@ class StripeBillingSignalListener
 
     public function handle(WebhookReceived $event): void
     {
+        $eventId = data_get($event->payload, 'id');
+        $claimed = false;
+
         try {
             $type = data_get($event->payload, 'type');
 
@@ -41,9 +44,11 @@ class StripeBillingSignalListener
                 return;
             }
 
-            if ($this->alreadyProcessed(data_get($event->payload, 'id'))) {
+            if (! $this->claimEvent($eventId)) {
                 return;
             }
+
+            $claimed = filled($eventId);
 
             $stripeCustomerId = data_get($event->payload, 'data.object.customer');
 
@@ -64,6 +69,10 @@ class StripeBillingSignalListener
 
             $job::dispatch((string) $account->id, $event->payload);
         } catch (Throwable $e) {
+            if ($claimed) {
+                $this->releaseEvent($eventId);
+            }
+
             Log::error("Stripe billing signal error: {$e->getMessage()}", [
                 'exception' => $e,
                 'payload' => $event->payload,
@@ -71,12 +80,19 @@ class StripeBillingSignalListener
         }
     }
 
-    private function alreadyProcessed(?string $eventId): bool
+    private function claimEvent(?string $eventId): bool
     {
         if (blank($eventId)) {
-            return false;
+            return true;
         }
 
-        return ! Cache::add("stripe_billing_signal:{$eventId}", true, now()->addDay());
+        return Cache::add("stripe_billing_signal:{$eventId}", true, now()->addDay());
+    }
+
+    private function releaseEvent(?string $eventId): void
+    {
+        if (filled($eventId)) {
+            Cache::forget("stripe_billing_signal:{$eventId}");
+        }
     }
 }

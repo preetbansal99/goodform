@@ -96,7 +96,18 @@ class PublishToSocialPlatform implements ShouldBeUnique, ShouldQueue
     {
         $this->post->refresh();
 
-        if ($this->post->status !== PostStatus::Publishing || ! PostApproval::hasApproval($this->post)) {
+        if ($this->post->status !== PostStatus::Publishing) {
+            return;
+        }
+
+        if (! PostApproval::hasApproval($this->post)) {
+            $this->post->update([
+                'status' => PostStatus::PendingApproval,
+                ...PostApproval::transition(PostStatus::Publishing, PostStatus::PendingApproval, $this->post->user),
+                'error_context' => [...($this->post->error_context ?? []), 'publish_abort_reason' => 'approval_revoked'],
+            ]);
+            $this->broadcastStatus();
+
             return;
         }
 

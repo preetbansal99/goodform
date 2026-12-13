@@ -15,6 +15,7 @@ use App\Models\GoodformBrainRun;
 use App\Models\SocialAccount;
 use App\Models\Workspace;
 use App\Services\ChatGptPlan;
+use App\Support\GoodformMacPilot;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
@@ -125,17 +126,24 @@ class GoodformBrainController extends Controller
 
         $run = GoodformBrain::prepare($author->currentWorkspace, $author, $request->validated(), $evidence);
 
+        if ($request->boolean('generate_now') && $run->provider === ChatGptPlan::PROVIDER && ChatGptPlan::available()
+            && app(ChatGptPlan::class)->connection($run->workspace_id, $author->id)?->allows('brain')) {
+            GoodformBrain::generate($author->currentWorkspace, $run, $run->brief_hash, GoodformMacPilot::isLocal($request));
+        }
+
         return $this->backToRun($run);
     }
 
     public function generate(Request $request, string $run): RedirectResponse
     {
         $brainRun = $this->findRun($request, $run);
+        $allowed = $brainRun->provider === ChatGptPlan::PROVIDER && ChatGptPlan::available()
+            && app(ChatGptPlan::class)->connection($brainRun->workspace_id, $request->user()->id)?->allows('brain');
         $input = $request->validate([
-            'consent' => ['accepted'],
+            'consent' => $allowed ? ['exclude'] : ['accepted'],
             'brief_hash' => ['required', 'string', 'size:64'],
         ]);
-        GoodformBrain::generate($request->user()->currentWorkspace, $brainRun, $input['brief_hash']);
+        GoodformBrain::generate($request->user()->currentWorkspace, $brainRun, $input['brief_hash'], GoodformMacPilot::isLocal($request));
 
         return $this->backToRun($brainRun);
     }

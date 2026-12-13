@@ -48,7 +48,8 @@ type ReviewDecision = 'approve' | 'reject';
 
 type PublishingDetail = {
     key: string;
-    labelKey: string;
+    labelKey?: string;
+    label?: string;
     valueKey?: string;
     value?: string;
 };
@@ -304,6 +305,69 @@ const publishingDetails = computed((): PublishingDetail[] => {
         });
     }
 
+    const handledMetaKeys = new Set([
+        'collaborators',
+        'audio',
+        'trial_graduation',
+        'is_ai_generated',
+        'share_to_feed',
+        'thread_replies',
+        'channel_name',
+        'poll',
+        'source_url',
+        'repurpose_id',
+        'rss_feed_id',
+        'rss_item_guid',
+        'imported_from',
+    ]);
+
+    const formatMetaValue = (value: unknown): string | null => {
+        if (value === null || value === undefined || value === '') {
+            return null;
+        }
+        if (typeof value === 'boolean') {
+            return value
+                ? trans('posts.approvals.review.yes')
+                : trans('posts.approvals.review.no');
+        }
+        if (typeof value === 'string' || typeof value === 'number') {
+            return String(value);
+        }
+        if (Array.isArray(value)) {
+            const primitives = value
+                .map((entry) => formatMetaValue(entry))
+                .filter((entry): entry is string => entry !== null);
+
+            return primitives.length > 0 ? primitives.join(', ') : null;
+        }
+        if (typeof value === 'object') {
+            return Object.keys(value as Record<string, unknown>).length > 0
+                ? JSON.stringify(value)
+                : null;
+        }
+
+        return null;
+    };
+
+    for (const [key, rawValue] of Object.entries(meta)) {
+        if (handledMetaKeys.has(key)) {
+            continue;
+        }
+
+        const formatted = formatMetaValue(rawValue);
+        if (formatted === null) {
+            continue;
+        }
+
+        details.push({
+            key: `meta:${key}`,
+            label: key
+                .replace(/_/g, ' ')
+                .replace(/\b\w/g, (char) => char.toUpperCase()),
+            value: formatted,
+        });
+    }
+
     return details;
 });
 
@@ -534,7 +598,11 @@ const revertRequest = (): void => {
                             class="flex items-baseline justify-between gap-4"
                         >
                             <dt class="shrink-0 text-muted-foreground">
-                                {{ $t(detail.labelKey) }}
+                                {{
+                                    detail.labelKey
+                                        ? $t(detail.labelKey)
+                                        : detail.label
+                                }}
                             </dt>
                             <dd
                                 class="min-w-0 text-end break-words text-foreground"

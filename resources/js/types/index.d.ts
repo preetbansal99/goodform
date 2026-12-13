@@ -106,6 +106,7 @@ export interface SharedData {
     auth: Auth;
     flash: FlashData;
     selfHosted: boolean;
+    chatGptPermissions?: Record<'writing' | 'ideas' | 'brain' | 'agent', boolean> | null;
     legal: LegalLinks;
     contentTypeMediaRules?: Record<string, ContentTypeMediaRule>;
     defaultCropPresets?: CropPresetValue[];

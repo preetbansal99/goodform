@@ -2,11 +2,16 @@
 
 declare(strict_types=1);
 
+use App\Actions\Goodform\GoodformBrain;
+use App\Actions\Goodform\WorkspaceTrendMatches;
+use App\Actions\Post\Approval\ApprovePost;
+use App\Actions\Post\Approval\RequestHumanReview;
 use App\Ai\Agents\GoodformStrategist;
 use App\Enums\BrainRunStatus;
 use App\Enums\Post\Status as PostStatus;
 use App\Enums\PostPlatform\ContentType;
 use App\Enums\SocialAccount\Platform;
+use App\Jobs\Agent\GenerateBrainDirections;
 use App\Jobs\PublishPost;
 use App\Models\AnalyticsPublication;
 use App\Models\GoodformBrainRun;
@@ -16,6 +21,7 @@ use App\Models\SocialAccount;
 use App\Models\User;
 use App\Models\Workspace;
 use App\Services\ChatGptPlan;
+use App\Support\PostApproval;
 use Firebase\JWT\JWT;
 use Illuminate\Http\Client\Request;
 use Illuminate\Http\UploadedFile;
@@ -397,7 +403,7 @@ test('selecting a direction creates one ordinary unapproved draft in the connect
         ->and($post->scheduled_at)->toBeNull()
         ->and($post->workspace_id)->toBe($workspace->id)
         ->and($post->social_account_id)->toBe($channel->id)
-        ->and($post->content)->toBe('<p>Show the repair, then explain it.</p>');
+        ->and($post->content)->toBe('Show the repair, then explain it.');
     $this->assertDatabaseCount('posts', 1);
     Queue::assertNotPushed(PublishPost::class);
 });
@@ -542,3 +548,63 @@ test('insecure or unauthenticated openai-compatible and non-compatible endpoints
     'loopback http on non-compatible driver' => ['openai', ['driver' => 'openai', 'url' => 'http://127.0.0.1:11434/v1', 'key' => 'secret']],
     'remote https openai-compatible without key' => ['ollama', ['driver' => 'openai-compatible', 'url' => 'https://vllm.example.com/v1', 'key' => '']],
 ]);
+
+test('the daily workflow queues generation once and keeps the outline and hypothesis with the approved revision', function () {
+    [$owner, $workspace, $channel] = brainStudioWorkspace();
+    Queue::fake();
+    GoodformStrategist::fake([brainStudioDirections()])->preventStrayPrompts();
+    $this->actingAs($owner);
+    $run = GoodformBrain::prepare($workspace, $owner, brainStudioBrief(['channel_id' => $channel->id]), []);
+    GoodformBrain::generate($workspace, $run, $run->brief_hash, true);
+    Queue::assertPushed(GenerateBrainDirections::class, 1);
+    $job = new GenerateBrainDirections($run->id);
+    $job->handle();
+    $job->handle();
+    expect($run->refresh()->status)->toBe(BrainRunStatus::Complete);
+    $post = GoodformBrain::createDraft($workspace, $owner, $run, 'A', $channel->id);
+    $this->getJson(route('goodform.tools.outline', $post))->assertOk()->assertJsonPath('points.0', 'Show the setup');
+    $this->assertDatabaseCount('goodform_experiments', 0);
+    RequestHumanReview::execute($post, $owner);
+    $post->refresh();
+    ApprovePost::execute($post, $owner, $post->review_revision, array_fill_keys(PostApproval::CHECKS, true));
+    $this->assertDatabaseHas('goodform_experiments', ['post_id' => $post->id, 'window_hours' => 48, 'retrospective' => false]);
+    Queue::assertNotPushed(PublishPost::class);
+});
+
+test('session tools build slides, save benchmarks and execute or pause a scoped recipe', function () {
+    [$owner, $workspace] = brainStudioWorkspace();
+    [$other] = brainStudioWorkspace();
+    Queue::fake();
+    $this->actingAs($owner)->postJson(route('goodform.tools.carousel'), ['topic' => 'A guide', 'points' => ['One', 'Two']])
+        ->assertOk()->assertJsonCount(4, 'data.slides');
+    $this->postJson(route('goodform.tools.competitor'), ['platform' => 'instagram', 'handle' => 'sample', 'engagement_rate' => 2.7, 'posts_per_week' => 3])->assertCreated();
+    $recipe = $this->postJson(route('goodform.tools.recipe'), ['prompt' => 'Every week write a draft about our news'])
+        ->assertCreated()->assertJsonPath('data.specialist', 'draft_assistant')->assertJsonPath('data.trigger_event', 'schedule_weekly')->json('data.id');
+    $this->postJson(route('goodform.tools.run', $recipe))->assertOk()->assertJsonPath('data.delegation.run.input.generate_content', true);
+    $this->get(route('app.goodform.recipes'))->assertOk();
+    $this->patchJson(route('goodform.tools.toggle', $recipe), ['active' => false])->assertOk();
+    $this->postJson(route('goodform.tools.run', $recipe))->assertConflict();
+    $this->actingAs($other)->patchJson(route('goodform.tools.toggle', $recipe), ['active' => true])->assertNotFound();
+    $this->assertDatabaseCount('posts', 0);
+});
+
+test('daily recipes do not repeat early and trend matching is scoped to the workspace', function () {
+    [$owner, $workspace] = brainStudioWorkspace();
+    [, $other] = brainStudioWorkspace();
+    Queue::fake();
+    $this->actingAs($owner)->postJson(route('goodform.tools.competitor'), [
+        'platform' => 'instagram', 'handle' => 'local_studio', 'posts_per_week' => 4, 'engagement_rate' => 2.2,
+    ])->assertCreated();
+    $items = [['title' => 'News from @LOCAL_STUDIO today'], ['title' => 'unrelated_local_studio']];
+    expect(WorkspaceTrendMatches::find($workspace, $items))->toBe([$items[0]])
+        ->and(WorkspaceTrendMatches::find($other, $items))->toBe([]);
+    $this->postJson(route('goodform.tools.recipe'), ['frequency' => 'schedule_daily', 'prompt' => 'Review our recent audience metrics'])
+        ->assertCreated()->assertJsonPath('data.specialist', 'audience_analyst');
+    $this->artisan('goodform:run-recipes', ['--event' => 'schedule_daily'])->assertSuccessful();
+    $this->artisan('goodform:run-recipes', ['--event' => 'schedule_daily'])->assertSuccessful();
+    $this->assertDatabaseCount('agent_runs', 1);
+    $this->travel(25)->hours();
+    $this->artisan('goodform:run-recipes', ['--event' => 'schedule_daily'])->assertSuccessful();
+    $this->assertDatabaseCount('agent_runs', 2);
+    $this->assertDatabaseCount('posts', 0);
+});

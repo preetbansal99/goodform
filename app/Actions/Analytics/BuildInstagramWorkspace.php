@@ -38,6 +38,19 @@ class BuildInstagramWorkspace
         $recent = (clone $feed)->limit(300)->get()->map(fn (AnalyticsPublication $post): array => $this->item($post));
         $measured = $recent->whereNotNull('views');
         $reference = $measured->where('views', '>', 0)->sortByDesc('views')->first();
+        $candidates = collect([
+            'Most viewed' => $reference,
+            'Latest feed post' => $recent->first(),
+            'Most saves per view' => $measured->where('views', '>', 0)->where('saves', '>', 0)
+                ->sortByDesc(fn ($post) => $post['saves'] / $post['views'])->first(),
+            'Most liked' => $recent->where('likes', '>', 0)->sortByDesc('likes')->first(),
+            'Earlier post' => $recent->take(8)->last(),
+        ])->filter()->unique('id')->take(3)->map(fn ($item, $reason) => [
+            'reason' => $reason,
+            'source' => $item,
+            'format_count' => $measured->where('format', $item['format'])->count(),
+            'median_views' => $measured->where('format', $item['format'])->median('views'),
+        ])->values()->all();
         $followers = AnalyticsAccountDailySnapshot::query()->whereBelongsTo($workspace)->whereBelongsTo($channel)
             ->whereNotNull('followers_count')->latest('date')->first();
 
@@ -58,6 +71,7 @@ class BuildInstagramWorkspace
                 ...$this->item($story),
                 'expires_at' => $story->provider_published_at->addDay()->toIso8601String(),
             ])->all(),
+            'options' => $candidates,
             'experiment' => $reference === null ? null : [
                 'source' => $reference,
                 'measured_count' => $measured->count(),

@@ -5,12 +5,15 @@ declare(strict_types=1);
 namespace App\Actions\Ai;
 
 use App\Ai\Agents\PostWritingAssistant;
+use App\Ai\Agents\StructuredPostWritingAssistant;
 use App\Enums\Ai\PostAssistantMode;
 use App\Enums\PostPlatform\ContentType;
 use App\Enums\SocialAccount\Platform;
+use App\Models\GoodformChatGptConnection;
 use App\Models\SocialAccount;
 use App\Models\User;
 use App\Models\Workspace;
+use App\Services\ChatGptPlan;
 use App\Services\Repurpose\CaptionAdapter;
 use Illuminate\Validation\ValidationException;
 
@@ -26,14 +29,27 @@ final class AssistPostContent
         ?Platform $platform,
         ?SocialAccount $account = null,
         ?ContentType $contentType = null,
+        ?GoodformChatGptConnection $connection = null,
     ): string {
         $platform = $account->platform ?? $platform;
         $limit = transform($platform, fn (Platform $platform): int => ContentType::maxContentLengthFor($account, $platform, $contentType));
 
-        $response = (new PostWritingAssistant($mode, $currentContent, $user->locale, $platform, $previousContent, $limit))
-            ->prompt($mode->requiresPrompt() ? trim((string) $prompt) : 'Revise the existing caption as instructed.');
-
-        $text = trim((string) $response);
+        $input = $mode->requiresPrompt() ? trim((string) $prompt) : 'Revise the existing caption as instructed.';
+        $assistantArguments = [$mode, $currentContent, $user->locale, $platform, $previousContent, $limit, $contentType];
+        if ($connection === null) {
+            $text = trim((string) (new PostWritingAssistant(...$assistantArguments))->prompt($input));
+        } else {
+            $registration = $connection->registration;
+            $response = app(ChatGptPlan::class)->generate(
+                $connection,
+                $registration['client_id'],
+                $registration['model'],
+                new StructuredPostWritingAssistant(...$assistantArguments),
+                'goodform_post_caption',
+                $input,
+            );
+            $text = is_string($response['content'] ?? null) ? trim($response['content']) : '';
+        }
 
         if ($text === '') {
             throw ValidationException::withMessages([
@@ -42,7 +58,7 @@ final class AssistPostContent
         }
 
         return $platform instanceof Platform
-            ? app(CaptionAdapter::class)->adapt($workspace, $user, $text, $platform, $limit)
+            ? app(CaptionAdapter::class)->adapt($workspace, $connection === null ? $user : null, $text, $platform, $limit)
             : $text;
     }
 }

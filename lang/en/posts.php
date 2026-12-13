@@ -137,6 +137,8 @@ return [
         'assistant_suggestion' => 'Suggested caption',
         'assistant_back' => 'Back',
         'assistant_error' => 'Could not generate a suggestion. Please try again.',
+        'assistant_chatgpt_consent' => 'Allow ChatGPT to process the prompt or caption you submit.',
+        'assistant_chatgpt_consent_required' => 'Reopen the composer and allow ChatGPT to process the text.',
         'assistant_modes' => [
             'generate' => 'Generate',
             'rephrase' => 'Rephrase',

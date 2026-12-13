@@ -25,9 +25,11 @@ use App\Models\Account;
 use App\Models\Plan;
 use App\Models\User;
 use App\Models\Workspace;
+use App\Services\ChatGptPlan;
 use App\Support\GoodformMacPilot;
 use App\Support\HeicConverter;
 use App\Support\LinkTlds;
+use App\Support\RealtimeConfig;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Inertia\Inertia;
@@ -83,6 +85,17 @@ class HandleInertiaRequests extends Middleware
             'env' => config('app.env'),
             'locale' => app()->getLocale(),
             'selfHosted' => $isSelfHosted,
+            'chatGptPermissions' => function () use ($user): ?array {
+                if (! ChatGptPlan::available() || $user?->current_workspace_id === null) {
+                    return null;
+                }
+                $connection = app(ChatGptPlan::class)->connection($user->current_workspace_id, $user->id);
+
+                return $connection?->canGenerate()
+                    ? collect($connection::PERMISSIONS)->mapWithKeys(fn (string $key): array => [$key => $connection->allows($key)])->all()
+                    : null;
+            },
+            'realtime' => fn (): array => RealtimeConfig::forFrontend(),
         ];
     }
 

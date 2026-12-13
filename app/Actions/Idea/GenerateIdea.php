@@ -24,10 +24,11 @@ class GenerateIdea
         ?string $notes,
         ?GoodformChatGptConnection $connection = null,
         array $context = [],
+        ?string $task = null,
     ): ?array {
         $posts = collect($context['posts'] ?? [])->keyBy('id');
-        $agent = new IdeaGenerator($user->locale, $business, $audience, $notes, $posts->isNotEmpty());
-        $prompt = 'Suggest one content idea.';
+        $agent = new IdeaGenerator($user->locale, $business, $audience, $notes, $posts->isNotEmpty(), $task);
+        $prompt = $task ?? 'Suggest one content idea.';
         if ($context !== []) {
             $prompt .= "\nWorkspace reference data:\n".json_encode($context, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
         }

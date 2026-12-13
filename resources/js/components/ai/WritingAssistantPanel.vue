@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useHttp } from '@inertiajs/vue3';
+import { useHttp, usePage } from '@inertiajs/vue3';
 import {
     IconArrowLeft,
     IconLoader2,
@@ -20,6 +20,7 @@ import {
 } from '@/lib/promptWords';
 import { formatNumber } from '@/lib/utils';
 import { assist } from '@/routes/app/posts/ai';
+import type { SharedData } from '@/types';
 
 export type AssistantChannel = {
     accountId: string;
@@ -47,6 +48,7 @@ const REWRITE_MODES: RewriteMode[] = [
 const props = defineProps<{
     content: string;
     channel: AssistantChannel | null;
+    initialPrompt?: string;
 }>();
 
 const emit = defineEmits<{
@@ -54,14 +56,29 @@ const emit = defineEmits<{
     replace: [text: string];
 }>();
 
-const screen = ref<'actions' | 'prompt' | 'suggestion'>('actions');
-const prompt = ref('');
+const story = computed(() => props.channel?.contentType === 'instagram_story');
+const promptId = props.initialPrompt
+    ? 'follow-up-prompt'
+    : 'writing-assistant-prompt';
+const screen = ref<'actions' | 'prompt' | 'suggestion'>(
+    props.initialPrompt || story.value ? 'prompt' : 'actions',
+);
+const prompt = ref(props.initialPrompt ?? '');
+const copied = ref(false);
 const lastPrompt = ref('');
 const suggestion = ref('');
 const suggestionAction = ref<'insert' | 'replace'>('insert');
 const busy = ref(false);
 const error = ref('');
 const pendingMode = ref('generate');
+const page = usePage<SharedData>();
+const usesChatGpt = computed(
+    () => page.props.chatGptPermissions?.writing === false,
+);
+const chatGptConsent = ref(false);
+const canSubmitToProvider = computed(
+    () => !usesChatGpt.value || chatGptConsent.value,
+);
 
 const http = useHttp({
     mode: '',
@@ -71,6 +88,7 @@ const http = useHttp({
     platform: null as string | null,
     social_account_id: null as string | null,
     content_type: null as string | null,
+    chatgpt_consent: false,
 });
 
 onBeforeUnmount(() => {
@@ -88,7 +106,11 @@ const promptWords = computed(() => countPromptWords(prompt.value));
 const promptTooShort = computed(() => promptWords.value < PROMPT_MIN_WORDS);
 const promptTooLong = computed(() => prompt.value.length > PROMPT_MAX_LENGTH);
 const canGenerate = computed(
-    () => !busy.value && !promptTooShort.value && !promptTooLong.value,
+    () =>
+        !busy.value &&
+        canSubmitToProvider.value &&
+        !promptTooShort.value &&
+        !promptTooLong.value,
 );
 
 const request = async (
@@ -100,6 +122,7 @@ const request = async (
     },
     action: 'insert' | 'replace',
 ): Promise<void> => {
+    if (busy.value || !canSubmitToProvider.value) return;
     busy.value = true;
     error.value = '';
     pendingMode.value = payload.mode;
@@ -110,6 +133,7 @@ const request = async (
     http.platform = props.channel?.platform ?? null;
     http.social_account_id = props.channel?.accountId ?? null;
     http.content_type = props.channel?.contentType ?? null;
+    http.chatgpt_consent = usesChatGpt.value && chatGptConsent.value;
     try {
         const result = (await http.post(assist.url())) as
             | { content: string }
@@ -120,6 +144,7 @@ const request = async (
                 trans('posts.composer.assistant_error');
             return;
         }
+        copied.value = false;
         suggestion.value = result.content;
         suggestionAction.value = action;
         screen.value = 'suggestion';
@@ -160,25 +185,51 @@ const rewrite = (mode: RewriteMode): void => {
 
 const back = (): void => {
     error.value = '';
-    screen.value = 'actions';
+    screen.value = props.initialPrompt || story.value ? 'prompt' : 'actions';
 };
 
+const copyPlan = async () => {
+    try {
+        await navigator.clipboard.writeText(suggestion.value);
+        copied.value = true;
+    } catch {
+        error.value = 'Select the frame plan and copy it manually.';
+    }
+};
 const accept = (): void => {
+    if (props.initialPrompt) {
+        emit('insert', suggestion.value);
+        return;
+    }
     if (suggestionAction.value === 'insert') {
         emit('insert', suggestion.value);
     } else {
         emit('replace', suggestion.value);
     }
     suggestion.value = '';
-    screen.value = 'actions';
+    screen.value = props.initialPrompt || story.value ? 'prompt' : 'actions';
 };
 </script>
 
 <template>
     <div
-        class="flex min-h-full flex-col gap-4"
+        class="flex flex-col gap-4"
+        :class="{ 'min-h-full': !initialPrompt }"
         data-testid="writing-assistant-panel"
     >
+        <p v-if="story" class="text-sm text-muted-foreground">
+            Plan three frames. Add the text to your photos or video before
+            uploading. Instagram Stories don’t publish captions.
+        </p>
+        <label v-if="usesChatGpt" class="flex items-start gap-2 text-sm">
+            <input
+                v-model="chatGptConsent"
+                type="checkbox"
+                class="mt-1"
+                :disabled="busy"
+            />
+            <span>{{ $t('posts.composer.assistant_chatgpt_consent') }}</span>
+        </label>
         <template v-if="screen === 'actions'">
             <p class="text-sm">
                 {{ $t('posts.composer.assistant_question') }}
@@ -202,7 +253,7 @@ const accept = (): void => {
                     variant="outline"
                     class="w-full justify-start"
                     :data-testid="`writing-assistant-mode-${mode}`"
-                    :disabled="busy || !hasContent"
+                    :disabled="busy || !hasContent || !canSubmitToProvider"
                     @click="rewrite(mode)"
                 >
                     {{ $t(`posts.composer.assistant_modes.${mode}`) }}
@@ -219,6 +270,7 @@ const accept = (): void => {
         <template v-else-if="screen === 'prompt'">
             <Button
                 type="button"
+                v-if="!initialPrompt && !story"
                 variant="ghost"
                 size="icon"
                 data-testid="writing-assistant-back"
@@ -229,22 +281,29 @@ const accept = (): void => {
                 <IconArrowLeft class="size-4" />
             </Button>
             <div class="space-y-2">
-                <label
-                    for="writing-assistant-prompt"
-                    class="block text-sm font-medium"
-                >
-                    {{ $t('posts.composer.assistant_prompt_question') }}
+                <label :for="promptId" class="block text-sm font-medium">
+                    {{
+                        initialPrompt
+                            ? 'Edit the brief'
+                            : story
+                              ? 'What should the Story show?'
+                              : $t('posts.composer.assistant_prompt_question')
+                    }}
                 </label>
                 <Textarea
-                    id="writing-assistant-prompt"
+                    :id="promptId"
+                    :disabled="busy"
+                    :maxlength="PROMPT_MAX_LENGTH"
                     v-model="prompt"
                     data-testid="writing-assistant-prompt"
-                    class="min-h-40 bg-background p-3"
+                    class="min-h-32 bg-background p-3 text-sm leading-relaxed"
+                    :class="{ 'max-h-48': initialPrompt }"
                     :placeholder="
                         $t('posts.composer.assistant_prompt_placeholder')
                     "
                 />
                 <div
+                    v-if="!initialPrompt"
                     class="flex items-start justify-between gap-3 text-xs text-muted-foreground"
                 >
                     <p>{{ $t('posts.composer.assistant_tip') }}</p>
@@ -275,21 +334,31 @@ const accept = (): void => {
             </div>
             <Button
                 type="button"
-                class="ml-auto"
+                class="self-start"
                 data-testid="writing-assistant-generate"
                 :disabled="!canGenerate"
                 @click="generate"
             >
                 <IconLoader2 v-if="busy" class="size-4 animate-spin" />
-                <IconSparkles v-else class="size-4" />
-                {{ $t('posts.composer.assistant_generate') }}
+                <IconSparkles v-else-if="!initialPrompt" class="size-4" />
+                {{
+                    initialPrompt
+                        ? 'Draft caption'
+                        : story
+                          ? 'Plan frames'
+                          : $t('posts.composer.assistant_generate')
+                }}
             </Button>
         </template>
 
         <template v-else>
             <div class="space-y-3">
                 <h4 class="text-sm font-medium">
-                    {{ $t('posts.composer.assistant_suggestion') }}
+                    {{
+                        story
+                            ? 'Story frames'
+                            : $t('posts.composer.assistant_suggestion')
+                    }}
                 </h4>
                 <p
                     class="rounded-md border bg-background p-3 text-sm whitespace-pre-wrap"
@@ -315,7 +384,7 @@ const accept = (): void => {
                     type="button"
                     variant="outline"
                     data-testid="writing-assistant-regenerate"
-                    :disabled="busy"
+                    :disabled="busy || !canSubmitToProvider"
                     @click="regenerate"
                 >
                     <IconLoader2 v-if="busy" class="size-4 animate-spin" />
@@ -323,13 +392,24 @@ const accept = (): void => {
                     {{ $t('posts.composer.assistant_regenerate') }}
                 </Button>
                 <Button
-                    v-if="suggestionAction === 'insert'"
+                    v-if="story"
+                    type="button"
+                    :disabled="busy"
+                    @click="copyPlan"
+                    >{{ copied ? 'Copied' : 'Copy frame plan' }}</Button
+                >
+                <Button
+                    v-else-if="suggestionAction === 'insert'"
                     type="button"
                     data-testid="writing-assistant-insert"
                     :disabled="busy"
                     @click="accept"
                 >
-                    {{ $t('posts.composer.assistant_insert') }}
+                    {{
+                        initialPrompt
+                            ? 'Open in composer'
+                            : $t('posts.composer.assistant_insert')
+                    }}
                 </Button>
                 <Button
                     v-else
@@ -352,7 +432,10 @@ const accept = (): void => {
             {{ error }}
         </p>
 
-        <div class="mt-auto space-y-2 border-t pt-4 text-xs text-muted-foreground">
+        <div
+            v-if="!initialPrompt && !story"
+            class="mt-auto space-y-2 border-t pt-4 text-xs text-muted-foreground"
+        >
             <p
                 v-if="channel && channel.limit !== null"
                 data-testid="writing-assistant-channel"

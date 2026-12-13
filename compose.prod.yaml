@@ -17,15 +17,18 @@ services:
       dockerfile: docker/Dockerfile
       target: production
       args:
-        VITE_REVERB_APP_KEY: trypost-reverb-key
-    container_name: trypost
+        VITE_REVERB_APP_KEY: ${REVERB_APP_KEY:-change-me-reverb-key}
+    container_name: goodform
     restart: unless-stopped
+    stop_grace_period: 360s
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       # ===== Required =====
       APP_NAME: Goodform
       APP_ENV: production
       APP_DEBUG: "false"
-      APP_KEY: ""                       # <- run key:generate (see header) and paste here
+      APP_KEY: ${APP_KEY:-}             # <- run key:generate (see header) and paste here
       APP_URL: http://localhost:8000    # <- your public URL, e.g. https://post.yourdomain.com
       SELF_HOSTED: "true"
       TRYPOST_TARGET: production
@@ -34,9 +37,9 @@ services:
       DB_CONNECTION: pgsql
       DB_HOST: pgsql
       DB_PORT: "5432"
-      DB_DATABASE: trypost
-      DB_USERNAME: trypost
-      DB_PASSWORD: trypost-password     # <- change me (must match POSTGRES_PASSWORD below)
+      DB_DATABASE: goodform
+      DB_USERNAME: goodform
+      DB_PASSWORD: ${DB_PASSWORD:-change-me-db-password}   # <- change me (must match POSTGRES_PASSWORD below)
 
       # ===== Redis / queue / cache / broadcasting =====
       REDIS_HOST: redis
@@ -47,15 +50,13 @@ services:
       BROADCAST_CONNECTION: reverb
 
       # ===== WebSockets (Reverb) =====
-      # The image builds the client for localhost:8080. For a custom
-      # domain, rebuild the image with --build-arg VITE_REVERB_HOST=<domain>
-      # VITE_REVERB_PORT=443 VITE_REVERB_SCHEME=https.
+      # Runtime Reverb config is injected into the page via window.__GOODFORM_REVERB__.
       REVERB_APP_ID: "1001"
-      REVERB_APP_KEY: trypost-reverb-key           # must match the build argument above
-      REVERB_APP_SECRET: change-me-reverb-secret   # <- change me
-      REVERB_HOST: localhost
-      REVERB_PORT: "8080"
-      REVERB_SCHEME: http
+      REVERB_APP_KEY: ${REVERB_APP_KEY:-change-me-reverb-key}
+      REVERB_APP_SECRET: ${REVERB_APP_SECRET:-change-me-reverb-secret}
+      REVERB_HOST: ${REVERB_HOST:-localhost}
+      REVERB_PORT: ${REVERB_PORT:-8080}
+      REVERB_SCHEME: ${REVERB_SCHEME:-http}
 
       # ===== Passport (OAuth / API keys / MCP) =====
       # REQUIRED for any durable deploy (and always for multi-node / load
@@ -110,7 +111,7 @@ services:
       # for real password-reset / team-invite emails.
       MAIL_MAILER: log
       MAIL_FROM_ADDRESS: hello@example.com
-      MAIL_FROM_NAME: TryPost
+      MAIL_FROM_NAME: Goodform
       # MAIL_MAILER: smtp
       # MAIL_HOST: ""
       # MAIL_PORT: "587"
@@ -156,23 +157,23 @@ services:
 
   pgsql:
     image: postgres:16-alpine
-    container_name: trypost-pgsql
+    container_name: goodform-pgsql
     restart: unless-stopped
     environment:
-      POSTGRES_DB: trypost
-      POSTGRES_USER: trypost
-      POSTGRES_PASSWORD: trypost-password   # <- must match DB_PASSWORD above
+      POSTGRES_DB: goodform
+      POSTGRES_USER: goodform
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-change-me-db-password}   # <- must match DB_PASSWORD above
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U trypost -d trypost']
+      test: ['CMD-SHELL', 'pg_isready -U goodform -d goodform']
       interval: 10s
       timeout: 5s
       retries: 5
 
   redis:
     image: redis:7-alpine
-    container_name: trypost-redis
+    container_name: goodform-redis
     restart: unless-stopped
     command: redis-server --appendonly yes
     volumes:

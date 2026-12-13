@@ -315,6 +315,21 @@ return [
             'tries' => 1,
             'nice' => 0,
         ],
+
+        'agents' => [
+            'connection' => 'redis',
+            'queue' => ['agents'],
+            'balance' => 'auto',
+            'autoScalingStrategy' => 'time',
+            'minProcesses' => 1,
+            'maxProcesses' => 2,
+            'timeout' => 900,
+            'maxTime' => 0,
+            'maxJobs' => 0,
+            'memory' => 256,
+            'tries' => 1,
+            'nice' => 0,
+        ],
     ],
 
     'environments' => [
@@ -360,6 +375,12 @@ return [
                 'balanceMaxShift' => 1,
                 'balanceCooldown' => 3,
             ],
+
+            'agents' => [
+                'maxProcesses' => (int) env('HORIZON_AGENTS_PROCESSES', 4),
+                'balanceMaxShift' => 1,
+                'balanceCooldown' => 3,
+            ],
         ],
 
         'local' => [
@@ -389,6 +410,10 @@ return [
 
             'rss-feeds' => [
                 'maxProcesses' => 1,
+            ],
+
+            'agents' => [
+                'maxProcesses' => 2,
             ],
         ],
     ],

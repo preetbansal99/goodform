@@ -58,24 +58,40 @@ class FinalizePostPublication
 
             if ($successful) {
                 $post->markAsPublished();
-
-                if ($post->repurpose_item_id !== null) {
-                    $item = RepurposeItem::query()
-                        ->whereKey($post->repurpose_item_id)
-                        ->lockForUpdate()
-                        ->first();
-
-                    if (
-                        $item !== null
-                        && ! $item->status->isTerminal()
-                        && $item->posts()->exists()
-                        && ! $item->posts()->where('status', '!=', PostStatus::Published)->exists()
-                    ) {
-                        $item->update(['status' => ItemStatus::Published, 'reason' => null, 'error' => null]);
-                    }
-                }
             } else {
                 $post->markAsFailed();
+            }
+
+            if ($post->repurpose_item_id !== null) {
+                $item = RepurposeItem::query()
+                    ->whereKey($post->repurpose_item_id)
+                    ->lockForUpdate()
+                    ->first();
+
+                if ($item !== null && ! $item->status->isTerminal() && $item->posts()->exists()) {
+                    $hasPendingSiblings = $item->posts()
+                        ->whereNotIn('status', [PostStatus::Published, PostStatus::Failed])
+                        ->exists();
+
+                    if (! $hasPendingSiblings) {
+                        $hasFailedSibling = $item->posts()
+                            ->where('status', PostStatus::Failed)
+                            ->exists();
+
+                        if ($hasFailedSibling) {
+                            $item->update([
+                                'status' => ItemStatus::Failed,
+                                'error' => $post->error_message ?? $item->error,
+                            ]);
+                        } else {
+                            $item->update([
+                                'status' => ItemStatus::Published,
+                                'reason' => null,
+                                'error' => null,
+                            ]);
+                        }
+                    }
+                }
             }
 
             ScheduleNextOccurrence::execute($post);

@@ -10,15 +10,19 @@ use App\Enums\PostPlatform\ContentType;
 use App\Enums\SocialAccount\Platform;
 use App\Enums\User\Locale;
 use App\Jobs\PostHog\CaptureAccountEvent;
+use App\Models\GoodformChatGptConnection;
 use App\Models\SocialAccount;
 use App\Models\User;
 use App\Models\Workspace;
+use App\Services\ChatGptPlan;
 use App\Services\Social\ContentSanitizer;
 use App\Support\AiPromptRules;
 use App\Support\Social\XPoll;
 use Illuminate\Auth\Access\Response as AuthResponse;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
@@ -59,6 +63,76 @@ test('assistant requires authentication', function () {
         'mode' => 'generate',
         'prompt' => 'A post about our new product',
     ])->assertStatus(Response::HTTP_UNAUTHORIZED);
+});
+
+test('the local composer uses ChatGPT only after consent and returns a Story text suggestion', function () {
+    config([
+        'app.url' => 'http://127.0.0.1:8946',
+        'goodform_brain.chatgpt_plan' => true,
+        'ai.providers.openai.key' => null,
+    ]);
+    GoodformChatGptConnection::query()->create([
+        'workspace_id' => $this->workspace->id,
+        'user_id' => $this->user->id,
+        'registration' => [
+            'client_id' => 'test-client',
+            'model' => 'test-model',
+            'access_token' => 'test-plan-access',
+            'expires_at' => now()->addHour()->timestamp,
+            'scopes' => ['chatgpt.tokens.use.direct'],
+        ],
+    ]);
+    $content = 'Basil growing fast? Pinch the stem above a pair of leaves.';
+    $events = 'data: '.json_encode([
+        'type' => 'response.output_text.delta',
+        'delta' => json_encode(['content' => $content], JSON_THROW_ON_ERROR),
+    ], JSON_THROW_ON_ERROR)."\n\ndata: {\"type\":\"response.completed\"}\n\n";
+    Http::preventStrayRequests();
+    Http::fake([ChatGptPlan::RESOURCE.'/responses' => fn () => Http::response($events, 200, ['Content-Type' => 'text/event-stream'])]);
+
+    $payload = [
+        'mode' => 'generate',
+        'prompt' => 'Write an Instagram Story about basil care.',
+        'platform' => Platform::Instagram->value,
+        'content_type' => ContentType::InstagramStory->value,
+    ];
+    $route = route('app.posts.ai.assist');
+    $this->actingAs($this->user)->postJson($route, $payload)
+        ->assertUnprocessable()->assertJsonValidationErrors(['chatgpt_consent']);
+    Http::assertNothingSent();
+
+    $this->postJson($route, [...$payload, 'chatgpt_consent' => true])
+        ->assertOk()->assertJsonPath('content', $content);
+    Http::assertSentCount(1);
+    Http::assertSent(fn (Request $request): bool => $request->hasHeader('Authorization', 'Bearer test-plan-access')
+        && $request['input'][0]['content'] === $payload['prompt']
+        && str_contains($request['instructions'], 'three-frame Instagram Story')
+        && ! str_contains($request['instructions'], 'Return only the proposed caption')
+        && $request['text']['format']['name'] === 'goodform_post_caption'
+        && $request['store'] === false);
+    $this->assertDatabaseCount('posts', 0);
+    $settings = 'http://127.0.0.1:8946'.route('goodform.brain.chatgpt.permissions', absolute: false);
+    $permissions = ['writing' => true, 'ideas' => false, 'brain' => false, 'agent' => false];
+    $this->put($settings, $permissions)->assertRedirect()->assertSessionHasNoErrors();
+    expect(GoodformChatGptConnection::query()->sole()->permissions)->toEqual($permissions);
+    $this->postJson($route, $payload)->assertOk()->assertJsonPath('content', $content);
+    $this->put($settings, [...$permissions, 'writing' => false])->assertRedirect();
+    $this->postJson($route, $payload)->assertUnprocessable()->assertJsonValidationErrors('chatgpt_consent');
+    Http::assertSentCount(2);
+});
+
+test('the local composer directs users to Brain Studio when neither provider is available', function () {
+    config([
+        'app.url' => 'http://127.0.0.1:8946',
+        'goodform_brain.chatgpt_plan' => true,
+        'ai.default' => 'openai',
+        'ai.providers.openai.key' => null,
+    ]);
+
+    $this->actingAs($this->user)->postJson(route('app.posts.ai.assist'), [
+        'mode' => 'generate',
+        'prompt' => 'Write an Instagram Story about basil care.',
+    ])->assertConflict()->assertJsonPath('message', __('create.ideas.errors.chatgpt_connect'));
 });
 
 test('assistant rejects the retired write_more mode', function () {

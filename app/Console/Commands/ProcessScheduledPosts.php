@@ -70,6 +70,13 @@ class ProcessScheduledPosts extends Command
             ->each(function (Post $post): void {
                 try {
                     if (! PostApproval::hasApproval($post)) {
+                        $post->update([
+                            'status' => PostStatus::PendingApproval,
+                            'retry_at' => null,
+                            ...PostApproval::transition($post->status, PostStatus::PendingApproval, $post->user),
+                            'error_context' => [...($post->error_context ?? []), 'publish_abort_reason' => 'approval_revoked'],
+                        ]);
+
                         return;
                     }
 

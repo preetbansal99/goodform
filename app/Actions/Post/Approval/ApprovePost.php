@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Actions\Post\Approval;
 
+use App\Actions\Goodform\RecordLearningExperiment;
 use App\Enums\Post\ApprovalDecision;
 use App\Enums\Post\Status as PostStatus;
 use App\Enums\PostPlatform\ContentType;
@@ -64,6 +65,7 @@ class ApprovePost
                 'approved_content_hash' => PostApproval::digest($post),
             ])->save();
 
+            RecordLearningExperiment::fromDirection($post, $approver);
             NotifyApprovalDecision::execute($post, ApprovalDecision::Approved, $approver, $requester);
 
             return $post;

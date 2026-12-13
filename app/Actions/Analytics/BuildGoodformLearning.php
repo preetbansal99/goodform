@@ -131,6 +131,7 @@ class BuildGoodformLearning
             'observed_at' => null,
             'lift_percent' => null,
             'supporting_signals' => [],
+            'checkpoints' => [],
         ];
 
         if (! PostApproval::hasApproval($post) || $post->review_revision !== $experiment->review_revision
@@ -140,6 +141,14 @@ class BuildGoodformLearning
 
         if (! $post->publish_status->wentOut()) {
             return [...$report, 'status' => 'planned'];
+        }
+
+        foreach (GoodformObservation::WINDOWS as $hours) {
+            $reading = $outcomes->first(fn (GoodformObservation $row): bool => $row->window_hours === $hours
+                && $row->publication->social_account_id === $experiment->social_account_id
+                && $row->publication->content_type->value === $experiment->format
+                && $this->value($row, $experiment->metric) !== null);
+            $report['checkpoints'][] = ['hours' => $hours, 'value' => $reading ? $this->value($reading, $experiment->metric) : null];
         }
 
         if (count($baseline) < 3 || $median <= 0) {

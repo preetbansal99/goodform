@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Head, Link, router, useForm, useHttp } from '@inertiajs/vue3';
+import { Head, Link, router, useForm, useHttp, usePage } from '@inertiajs/vue3';
 import { IconArrowRight, IconSparkles } from '@tabler/icons-vue';
 import OpenaiChatgpt from '@thesvg/vue/openai-chatgpt';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
@@ -120,6 +120,12 @@ const brandUpload = useForm<{
 }>({ brand_file: null, brand_markdown: '' });
 const brandRemoval = useForm({});
 const brandFileInput = ref<HTMLInputElement | null>(null);
+const pagePermissions = usePage();
+const allowBrief = computed(
+    () =>
+        props.run?.provider === 'chatgpt-plan' &&
+        pagePermissions.props.chatGptPermissions?.brain === true,
+);
 const generation = useForm({ consent: false, brief_hash: '' });
 const chatgptConnection = useForm<{ chatgpt?: string }>({});
 const chatgptSignIn = useHttp<
@@ -188,13 +194,37 @@ const providerLabel = computed(() => {
 const prettyBrief = computed(() => JSON.stringify(props.run?.brief, null, 2));
 const isPrepared = computed(() => props.run?.status === 'prepared');
 const isRunning = computed(() => props.run?.status === 'running');
+watch(
+    isRunning,
+    (running, _, cleanup) => {
+        if (!running || typeof window === 'undefined') return;
+        const timer = window.setInterval(
+            () => router.reload({ only: ['run', 'history'] }),
+            3500,
+        );
+        cleanup(() => window.clearInterval(timer));
+    },
+    { immediate: true },
+);
+watch(
+    () => (props.run?.result ? props.run.id : null),
+    (result) => {
+        if (result && typeof window !== 'undefined')
+            window.requestAnimationFrame(() =>
+                document
+                    .getElementById('creative-directions')
+                    ?.scrollIntoView({ block: 'start' }),
+            );
+    },
+    { immediate: true, flush: 'post' },
+);
 const isFailed = computed(() => props.run?.status === 'failed');
 const canSendBrief = computed(() => {
     if (!props.run?.can_generate) {
         return false;
     }
 
-    return generation.consent;
+    return allowBrief.value || generation.consent;
 });
 
 const hasDraftChannel = computed(() => filled(creation.channel_id));
@@ -247,7 +277,7 @@ const refreshConnection = (): void => {
 
     checkingConnection.value = true;
     router.reload({
-        only: ['chatgpt', 'provider', 'run'],
+        only: ['chatgpt', 'provider', 'run', 'chatGptPermissions'],
         onSuccess: () => {
             if (props.chatgpt?.connected) {
                 chatgptSignInUrl.value = undefined;
@@ -865,7 +895,10 @@ const dateLabel = (value: string): string => new Date(value).toLocaleString();
                         Generation is unavailable for this brief. Prepare a
                         fresh brief after your provider is ready.
                     </p>
-                    <label v-else class="flex items-start gap-2 text-sm">
+                    <label
+                        v-else-if="!allowBrief"
+                        class="flex items-start gap-2 text-sm"
+                    >
                         <input
                             v-model="generation.consent"
                             type="checkbox"
@@ -909,8 +942,8 @@ const dateLabel = (value: string): string => new Date(value).toLocaleString();
                     class="text-sm text-muted-foreground"
                     role="status"
                 >
-                    This run is in progress or was interrupted. Reload to check
-                    its status.
+                    Generating your three directions. You can come back from
+                    Today when they’re ready.
                 </p>
                 <p
                     v-if="isFailed"
@@ -925,12 +958,11 @@ const dateLabel = (value: string): string => new Date(value).toLocaleString();
             <section
                 v-if="run?.result"
                 class="space-y-4"
+                id="creative-directions"
                 aria-label="Creative directions"
             >
                 <div class="space-y-3 rounded-xl border bg-card p-5">
-                    <h2 class="text-lg font-semibold">
-                        Compare the directions
-                    </h2>
+                    <h2 class="text-lg font-semibold">Choose a direction</h2>
                     <p class="text-sm">
                         The model suggests direction
                         {{ run.result.selected_id }}.
@@ -948,6 +980,11 @@ const dateLabel = (value: string): string => new Date(value).toLocaleString();
                         v-if="hasChannels"
                         class="grid max-w-md gap-1.5 text-sm font-medium"
                     >
+                        <span class="font-normal text-muted-foreground"
+                            >Open a direction to edit it. For a carousel, choose
+                            Slides in the composer. Approval starts tracking the
+                            proposed window with a 10% lift target.</span
+                        >
                         Draft channel
                         <select
                             v-model="creation.channel_id"

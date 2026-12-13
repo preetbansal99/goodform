@@ -36,6 +36,12 @@ class PublishPost implements ShouldQueue
         }
 
         if (! PostApproval::hasApproval($this->post)) {
+            $this->post->update([
+                'status' => PostStatus::PendingApproval,
+                ...PostApproval::transition(PostStatus::Publishing, PostStatus::PendingApproval, $this->post->user),
+                'error_context' => [...($this->post->error_context ?? []), 'publish_abort_reason' => 'approval_revoked'],
+            ]);
+
             return;
         }
 

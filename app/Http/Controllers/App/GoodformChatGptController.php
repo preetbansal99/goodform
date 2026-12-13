@@ -23,6 +23,22 @@ use Throwable;
 
 class GoodformChatGptController extends Controller
 {
+    public function permissions(Request $request, ChatGptPlan $plan): RedirectResponse
+    {
+        $this->ensureLocal($request);
+        $user = $request->user();
+        $workspace = $user->currentWorkspace;
+        $this->authorize('view', $workspace);
+        $connection = $plan->connection($workspace->id, $user->id);
+        abort_unless($connection?->canGenerate(), 409);
+        $keys = GoodformChatGptConnection::PERMISSIONS;
+        $request->validate(array_fill_keys($keys, ['required', 'boolean']));
+        $connection->permissions = collect($keys)->mapWithKeys(fn (string $key): array => [$key => $request->boolean($key)])->all();
+        $connection->save();
+
+        return back();
+    }
+
     public function connect(Request $request, ChatGptPlan $plan): Response
     {
         $this->ensureLocal($request);

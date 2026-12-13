@@ -3,6 +3,10 @@
 declare(strict_types=1);
 
 use App\Enums\Analytics\ExportFormat;
+use App\Http\Controllers\Api\AgentNative\ActionController as AgentActionController;
+use App\Http\Controllers\Api\AgentNative\ApplicationStateController as AgentStateController;
+use App\Http\Controllers\Api\AgentNative\TeamDelegationController;
+use App\Http\Controllers\Api\Goodform\AgentRunController;
 use App\Http\Controllers\App\ApiKeyController;
 use App\Http\Controllers\App\BillingController;
 use App\Http\Controllers\App\CanvaController;
@@ -16,6 +20,10 @@ use App\Http\Controllers\App\ComposerLiveDataController;
 use App\Http\Controllers\App\DiscordController as AppDiscordController;
 use App\Http\Controllers\App\GiphyController;
 use App\Http\Controllers\App\GoodformAudienceController;
+use App\Http\Controllers\Api\Goodform\AnalyticsDiagnosticsController as GoodformAnalyticsDiagnosticsController;
+use App\Http\Controllers\Api\Goodform\BrandProfileExtractController as GoodformBrandProfileExtractController;
+use App\Http\Controllers\Api\Goodform\CarouselController as GoodformCarouselController;
+use App\Http\Controllers\Api\Goodform\RecipeController as GoodformRecipeController;
 use App\Http\Controllers\App\GoodformBrainController;
 use App\Http\Controllers\App\GoodformBrandProfileController;
 use App\Http\Controllers\App\GoodformChatGptController;
@@ -23,6 +31,8 @@ use App\Http\Controllers\App\GoodformController;
 use App\Http\Controllers\App\GoodformInstagramHistoryController;
 use App\Http\Controllers\App\GoodformInstagramSetupController;
 use App\Http\Controllers\App\GoodformLearningController;
+use App\Http\Controllers\App\GoodformStudioController;
+use App\Http\Controllers\App\GoodformDraftChatController;
 use App\Http\Controllers\App\GoodformTrendController;
 use App\Http\Controllers\App\GoogleMediaController;
 use App\Http\Controllers\App\GooglePhotosSessionController;
@@ -199,6 +209,22 @@ Route::get('auth/goodform-chatgpt/callback', [GoodformChatGptController::class, 
 
 Route::middleware(['auth', EnsureAccountReady::class, EnsureHasWorkspace::class])->group(function () {
     Route::get('workspace', GoodformController::class)->name('app.goodform');
+
+    Route::prefix('workspace/agent')->name('goodform.agent.')->middleware('throttle:120,1')->group(function () {
+        Route::get('actions', [AgentActionController::class, 'index'])->name('actions.index');
+        Route::post('actions/{action}', [AgentActionController::class, 'invoke'])->name('actions.invoke');
+        Route::put('state/{key}', [AgentStateController::class, 'update'])->name('state.update');
+        Route::delete('state/{key}', [AgentStateController::class, 'destroy'])->name('state.destroy');
+        Route::post('team/delegate', [TeamDelegationController::class, 'delegate'])->name('team.delegate');
+
+        Route::prefix('runs/{agentRun}')->name('runs.')->group(function () {
+            Route::get('/', [AgentRunController::class, 'show'])->whereUuid('agentRun')->name('show');
+            Route::get('events', [AgentRunController::class, 'events'])->whereUuid('agentRun')->name('events');
+            Route::post('cancel', [AgentRunController::class, 'cancel'])->whereUuid('agentRun')->name('cancel');
+            Route::post('consent', [AgentRunController::class, 'consent'])->whereUuid('agentRun')->name('consent');
+        });
+    });
+
     Route::get('workspace/instagram/{channel}/history', [GoodformInstagramHistoryController::class, 'show'])
         ->whereUuid('channel')->name('goodform.instagram.history.show');
     Route::post('workspace/instagram/{channel}/history', [GoodformInstagramHistoryController::class, 'store'])
@@ -214,10 +240,15 @@ Route::middleware(['auth', EnsureAccountReady::class, EnsureHasWorkspace::class]
         ->whereUuid(['channel', 'reference'])->name('goodform.audience.references.destroy');
     Route::get('workspace/learning', [GoodformLearningController::class, 'index'])->name('app.goodform.learning');
     Route::post('workspace/learning', [GoodformLearningController::class, 'store'])->name('app.goodform.learning.store');
+    Route::get('workspace/chat', [GoodformDraftChatController::class, 'index'])->name('goodform.chat.index');
+    Route::get('workspace/chat/models', [GoodformDraftChatController::class, 'models'])->middleware('throttle:60,1')->name('goodform.chat.models');
+    Route::post('workspace/chat/{chat}/undo', [GoodformDraftChatController::class, 'undo'])->whereUuid('chat')->middleware('throttle:30,1')->name('goodform.chat.undo');
+    Route::post('workspace/chat/messages', [GoodformDraftChatController::class, 'send'])->middleware('throttle:15,1')->name('goodform.chat.send');
     Route::get('workspace/brain', [GoodformBrainController::class, 'index'])->name('goodform.brain.index');
     Route::post('workspace/brain', [GoodformBrainController::class, 'prepare'])->name('goodform.brain.prepare');
     Route::post('workspace/brain/brand-profile', [GoodformBrandProfileController::class, 'store'])->name('goodform.brain.brand-profile.store');
     Route::delete('workspace/brain/brand-profile', [GoodformBrandProfileController::class, 'destroy'])->name('goodform.brain.brand-profile.destroy');
+    Route::put('settings/profile/chatgpt', [GoodformChatGptController::class, 'permissions'])->name('goodform.brain.chatgpt.permissions');
     Route::post('workspace/brain/chatgpt', [GoodformChatGptController::class, 'connect'])
         ->middleware('throttle:12,1')->name('goodform.brain.chatgpt.connect');
     Route::delete('workspace/brain/chatgpt', [GoodformChatGptController::class, 'disconnect'])
@@ -225,6 +256,18 @@ Route::middleware(['auth', EnsureAccountReady::class, EnsureHasWorkspace::class]
     Route::post('workspace/brain/{run}/generate', [GoodformBrainController::class, 'generate'])->whereUuid('run')->name('goodform.brain.generate');
     Route::post('workspace/brain/{run}/draft', [GoodformBrainController::class, 'draft'])->whereUuid('run')->name('goodform.brain.draft');
     Route::post('workspace/brain/{run}/feedback', [GoodformBrainController::class, 'feedback'])->whereUuid('run')->name('goodform.brain.feedback');
+    Route::prefix('workspace/tools')->name('goodform.tools.')->middleware('throttle:60,1')->group(function (): void {
+        Route::get('outline/{post}', [GoodformStudioController::class, 'outline'])->whereUuid('post')->name('outline');
+        Route::post('carousel', [GoodformCarouselController::class, 'generate'])->name('carousel');
+        Route::post('brand', [GoodformBrandProfileExtractController::class, 'store'])->name('brand');
+        Route::post('competitors', [GoodformAnalyticsDiagnosticsController::class, 'storeCompetitor'])->name('competitor');
+        Route::post('recipes', [GoodformRecipeController::class, 'store'])->name('recipe');
+        Route::post('recipes/{recipe}/run', [GoodformRecipeController::class, 'trigger'])->whereUuid('recipe')->name('run');
+        Route::patch('recipes/{recipe}', [GoodformStudioController::class, 'toggle'])->whereUuid('recipe')->name('toggle');
+    });
+    Route::get('workspace/studio', [GoodformStudioController::class, 'studio'])->name('app.goodform.studio');
+    Route::get('workspace/inbox', [GoodformStudioController::class, 'inbox'])->name('app.goodform.inbox');
+    Route::get('workspace/recipes', [GoodformStudioController::class, 'recipes'])->name('app.goodform.recipes');
     Route::get('favicon/{domain}', FaviconController::class)->where('domain', '.*')->name('app.favicon');
 
     // Discord — live lookups for the composer (channel picker + mention autocomplete).

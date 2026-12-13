@@ -102,13 +102,13 @@ class ProcessRepurposeItem implements ShouldBeUnique, ShouldQueue
                 $targets[] = [
                     'account' => $account,
                     'destination' => $destination,
-                    'content' => e($captions->adapt(
+                    'content' => $captions->adapt(
                         $workspace,
                         $user,
                         $this->caption,
                         $account->platform,
                         $account->maxContentLength() - $account->platform->reservedLength(data_get($destination, 'meta')),
-                    )),
+                    ),
                 ];
             }
         }
@@ -121,7 +121,7 @@ class ProcessRepurposeItem implements ShouldBeUnique, ShouldQueue
 
         $upload = $media->hostUpload(
             $workspace,
-            Post::allowedMediaTypesFor(collect([data_get($targets, '0.account')->platform])),
+            Post::allowedMediaTypesFor(collect($targets)->map(fn (array $target) => $target['account']->platform)),
             $this->downloadUrl,
         );
 
@@ -170,9 +170,11 @@ class ProcessRepurposeItem implements ShouldBeUnique, ShouldQueue
         $pending = $posts->filter(fn (Post $post): bool => $post->status === PostStatus::PendingApproval)->values();
 
         if ($pending->isNotEmpty()) {
-            NotifyApprovalRequested::execute($pending, $requester);
+            if ($this->item->status !== ItemStatus::PendingApproval) {
+                NotifyApprovalRequested::execute($pending, $requester);
 
-            $this->item->update(['status' => ItemStatus::PendingApproval, 'reason' => null, 'error' => null]);
+                $this->item->update(['status' => ItemStatus::PendingApproval, 'reason' => null, 'error' => null]);
+            }
 
             return;
         }

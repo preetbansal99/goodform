@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Link, useHttp, usePage } from '@inertiajs/vue3';
+import { Link, router, useHttp, usePage } from '@inertiajs/vue3';
 import {
     IconArrowLeft,
     IconArrowRight,
@@ -36,11 +36,15 @@ import {
     nextTick,
     ref,
     shallowReactive,
+    onMounted,
     watch,
     type WritableComputedRef,
 } from 'vue';
 import { toast } from 'vue-sonner';
 
+import { index as draftChat } from '@/routes/goodform/chat';
+import CarouselBuilderCard from '@/components/goodform/CarouselBuilderCard.vue';
+import { Dialog as SlideDialog, DialogContent as SlideContent, DialogTitle as SlideTitle } from '@/components/ui/dialog';
 import WritingAssistantPanel, {
     type AssistantChannel,
 } from '@/components/ai/WritingAssistantPanel.vue';
@@ -943,6 +947,12 @@ const mediaErrorsFor = (groupKey: string | null): Record<number, string> => {
         }),
     );
 };
+const slidesOpen = ref(false);
+const addSlides = (files:File[]) => {
+    uploaderFor(sharedStep.value ? null : openGroupKey.value).add(files);
+    slidesOpen.value=false;
+};
+onMounted(()=>{if(props.initialDraft?.files?.length)void nextTick(()=>addSlides(props.initialDraft!.files!))});
 const onMediaDropped = (event: DragEvent, groupKey: string | null): void => {
     const files = Array.from(event.dataTransfer?.files ?? []);
     if (!files.length || cropUploading.value || !acceptsMedia(groupKey)) return;
@@ -2301,7 +2311,7 @@ const onDialogOpenChange = (value: boolean): void => {
 <template>
     <DefineAssistant>
         <WritingAssistantPanel
-            :key="openGroupKey ? `group-${openGroupKey}` : 'shared'"
+            :key="`${openGroupKey ?? 'shared'}-${assistantChannel?.contentType}`"
             :content="assistantContent"
             :channel="assistantChannel"
             @insert="insertAssistantText"
@@ -2612,6 +2622,11 @@ const onDialogOpenChange = (value: boolean): void => {
                             $t('create.templates.panel.title')
                         }}</span></Button
                     >
+                    <Button v-if="postId && initialPost?.status === PostStatus.Draft" type="button" variant="outline" @click="router.visit(draftChat.url({query:{post:postId}}))">Chat</Button>
+                    <template v-if="assistantChannel?.contentType==='instagram_feed' && acceptsMedia(openGroupKey)">
+                    <Button type="button" variant="ghost" @click="slidesOpen=true">Slides</Button>
+                    <SlideDialog v-model:open="slidesOpen"><SlideContent class="max-h-[92vh] overflow-y-auto"><SlideTitle class="sr-only">Edit carousel</SlideTitle><CarouselBuilderCard embedded :caption="assistantContent" :post-id="postId" @attach="addSlides"/></SlideContent></SlideDialog>
+                    </template>
                     <Button
                         type="button"
                         variant="ghost"

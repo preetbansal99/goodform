@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Ai\Agents;
 
 use App\Enums\Ai\PostAssistantMode;
+use App\Enums\PostPlatform\ContentType;
 use App\Enums\SocialAccount\Platform;
 use App\Enums\User\Locale;
 use Laravel\Ai\Attributes\Temperature;
@@ -23,11 +24,13 @@ class PostWritingAssistant implements Agent
         public ?Platform $platform = null,
         public ?string $previousContent = null,
         public ?int $hardMaxChars = null,
+        public ?ContentType $contentType = null,
     ) {}
 
     public function instructions(): string
     {
         return view('prompts.post_content.assistant', [
+            'content_type' => $this->contentType?->value,
             'mode' => $this->mode->value,
             'writes_new_text' => $this->mode->requiresPrompt(),
             'language' => $this->locale->promptLanguage(),

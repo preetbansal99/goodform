@@ -3,6 +3,7 @@ import { Link, router, usePage } from '@inertiajs/vue3';
 import {
     IconBulb,
     IconHome,
+    IconInbox,
     IconCalendarEvent,
     IconTrendingUp,
     IconFileText,
@@ -87,10 +88,16 @@ const scheduledPostsCount = computed(() =>
 
 const mainNavItems = computed<NavItem[]>(() => [
     {
-        title: 'Goodform',
+        title: 'Today',
         href: '/workspace',
         icon: IconHome,
     },
+    {
+        title: 'Creative studio',
+        href: '/workspace/studio',
+        icon: IconLayoutGrid,
+    },
+    { title:'Inbox',href:'/workspace/inbox',icon:IconInbox },
     ...(canCreatePost.value
         ? [
               {

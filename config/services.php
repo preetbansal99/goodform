@@ -177,4 +177,22 @@ return [
         'client_secret' => env('BITLY_CLIENT_SECRET'),
         'redirect' => env('BITLY_CLIENT_REDIRECT'),
     ],
+
+    'telegram_bot' => [
+        'token' => env('TELEGRAM_BOT_TOKEN'),
+        'default_chat_id' => env('TELEGRAM_APPROVAL_CHAT_ID'),
+    ],
+
+    'whatsapp_cloud' => [
+        'access_token' => env('WHATSAPP_CLOUD_ACCESS_TOKEN'),
+        'phone_number_id' => env('WHATSAPP_CLOUD_PHONE_NUMBER_ID'),
+        'default_recipient' => env('WHATSAPP_APPROVAL_RECIPIENT'),
+    ],
+
+    'meta_webhook' => [
+        'verify_token' => env('META_WEBHOOK_VERIFY_TOKEN'),
+        'app_secret' => env('META_WEBHOOK_APP_SECRET', env('INSTAGRAM_CLIENT_SECRET')),
+        'page_access_token' => env('META_PAGE_ACCESS_TOKEN'),
+        'ig_account_id' => env('META_IG_ACCOUNT_ID'),
+    ],
 ];

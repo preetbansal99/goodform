@@ -1,4 +1,7 @@
-@php($theme = data_get($page, 'props.auth.user.theme', \App\Support\GoodformMacPilot::isLocal(request()) ? 'dark' : 'light'))
+@php
+    $theme = data_get($page, 'props.auth.user.theme', \App\Support\GoodformMacPilot::isLocal(request()) ? 'dark' : 'light');
+    $realtimeConfig = \App\Support\RealtimeConfig::forFrontend();
+@endphp
 <!DOCTYPE html>
 <html lang="{{ str_replace('_', '-', app()->getLocale()) }}" dir="{{ $htmlDir ?? 'ltr' }}" data-theme="{{ $theme }}" @class(['dark' => $theme === 'dark'])>
     <head>
@@ -50,6 +53,11 @@
         <link rel="preconnect" href="https://fonts.googleapis.com">
         <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
         <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..700&family=Outfit:wght@400;500;600;700&family=Roboto+Slab:wght@700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+
+        <script>
+            window.__GOODFORM_REALTIME__ = @json($realtimeConfig);
+            window.__GOODFORM_REVERB__ = @json($realtimeConfig['reverb']);
+        </script>
 
         @vite(['resources/css/app.css', 'resources/js/app.ts'])
         @inertiaHead

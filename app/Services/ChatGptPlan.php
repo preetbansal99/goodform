@@ -113,37 +113,12 @@ class ChatGptPlan
         string $schemaName,
         string $input,
         ?string $imageUrl = null,
+        bool $allowModelSelection = false,
     ): array {
-        $token = Cache::lock('goodform-chatgpt:refresh:'.$connection->id, 35)->block(15, function () use ($connection, $expectedClient, $model): string {
-            $connection->refresh();
-            $current = $connection->registration;
-            if (! $connection->canGenerate() || $current['client_id'] !== $expectedClient || $current['model'] !== $model) {
-                throw new ChatGptPlanException('Reconnect ChatGPT in Brain Studio.', 401);
-            }
-
-            if (blank($current['access_token']) || ($current['expires_at'] < now()->addMinute()->timestamp && filled($current['refresh_token']))) {
-                try {
-                    $tokens = $this->tokenRequest($current['client_id'], [
-                        'grant_type' => 'refresh_token',
-                        'refresh_token' => $current['refresh_token'],
-                    ]);
-                } catch (ChatGptPlanException $exception) {
-                    if ($exception->getCode() === 401) {
-                        unset($current['access_token'], $current['refresh_token'], $current['expires_at']);
-                        $connection->update(['registration' => $current]);
-                    }
-
-                    throw $exception;
-                }
-                $current = $this->withTokens($tokens, $current);
-                $connection->update(['registration' => $current]);
-                if (! $connection->canGenerate()) {
-                    throw new ChatGptPlanException('Reconnect ChatGPT in Brain Studio and allow plan usage.', 401);
-                }
-            }
-
-            return $current['access_token'];
-        });
+        $token = $this->accessToken($connection, $expectedClient);
+        if ($connection->registration['model'] !== $model && (! $allowModelSelection || ! in_array($model, $this->availableModels($connection), true))) {
+            throw new ChatGptPlanException('Choose an available model and try again.', 403);
+        }
 
         $content = $input;
         if ($imageUrl !== null) {
@@ -239,18 +214,68 @@ class ChatGptPlan
         return $result;
     }
 
+    private function accessToken(GoodformChatGptConnection $connection, string $expectedClient): string
+    {
+        return Cache::lock('goodform-chatgpt:refresh:'.$connection->id, 35)->block(15, function () use ($connection, $expectedClient): string {
+            $connection->refresh();
+            $current = $connection->registration;
+            if (! $connection->canGenerate() || $current['client_id'] !== $expectedClient) {
+                throw new ChatGptPlanException('Reconnect ChatGPT in Brain Studio.', 401);
+            }
+
+            if (blank($current['access_token']) || ($current['expires_at'] <= now()->addSeconds(90)->timestamp && filled($current['refresh_token']))) {
+                try {
+                    $tokens = $this->tokenRequest($current['client_id'], [
+                        'grant_type' => 'refresh_token',
+                        'refresh_token' => $current['refresh_token'],
+                    ]);
+                } catch (ChatGptPlanException $exception) {
+                    if ($exception->getCode() === 401) {
+                        unset($current['access_token'], $current['refresh_token'], $current['expires_at']);
+                        $current['status'] = 'awaiting_reauth';
+                        $connection->update(['registration' => $current]);
+                    }
+
+                    throw $exception;
+                }
+                $current = $this->withTokens($tokens, $current);
+                $current['status'] = 'connected';
+                $connection->update(['registration' => $current]);
+                if (! $connection->canGenerate()) {
+                    throw new ChatGptPlanException('Reconnect ChatGPT in Brain Studio and allow plan usage.', 401);
+                }
+            }
+
+            return $current['access_token'];
+        });
+    }
+
+    public function availableModels(GoodformChatGptConnection $connection): array
+    {
+        return Cache::remember('goodform-chat-models:'.$connection->id.':'.sha1($connection->registration['subject'] ?? $connection->id), 300, function () use ($connection): array {
+            $token = $this->accessToken($connection, $connection->registration['client_id']);
+
+            return array_values(array_unique([$connection->registration['model'], ...$this->catalog($token)]));
+        });
+    }
+
     private function selectModel(string $token): ?string
     {
-        $catalog = $this->http()->withToken($token)->get(self::RESOURCE.'/models');
-        if (! $catalog->successful()) {
-            return null;
-        }
-
-        $models = collect($catalog->json('models'))->filter(fn (mixed $entry): bool => is_array($entry)
-            && ($entry['visibility'] ?? null) === 'list' && is_string($entry['slug'] ?? null))->pluck('slug');
+        $models = collect($this->catalog($token));
         $preferred = (string) config('goodform_brain.model');
 
         return $models->containsStrict($preferred) ? $preferred : $models->first();
+    }
+
+    private function catalog(string $token): array
+    {
+        $catalog = $this->http()->withToken($token)->get(self::RESOURCE.'/models');
+        if (! $catalog->successful()) {
+            return [];
+        }
+
+        return collect($catalog->json('models'))->filter(fn (mixed $entry): bool => is_array($entry)
+            && ($entry['visibility'] ?? null) === 'list' && is_string($entry['slug'] ?? null))->pluck('slug')->all();
     }
 
     /** @return array<string, mixed> */

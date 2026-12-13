@@ -20,12 +20,19 @@ class GoodformChatGptConnection extends Model
 
     protected function casts(): array
     {
-        return ['registration' => 'encrypted:array'];
+        return ['registration' => 'encrypted:array', 'permissions' => 'array'];
     }
 
     public function scopeForAuthor(Builder $query, string $workspaceId, string $userId): Builder
     {
         return $query->where('workspace_id', $workspaceId)->where('user_id', $userId);
+    }
+
+    public const PERMISSIONS = ['writing', 'ideas', 'brain', 'agent'];
+
+    public function allows(string $feature): bool
+    {
+        return ($this->permissions[$feature] ?? false) === true;
     }
 
     public function canGenerate(): bool
