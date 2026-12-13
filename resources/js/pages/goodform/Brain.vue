@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Head, Link, router, useForm, useHttp, usePage } from '@inertiajs/vue3';
-import { IconArrowRight, IconSparkles } from '@tabler/icons-vue';
+import { IconArrowRight } from '@tabler/icons-vue';
 import OpenaiChatgpt from '@thesvg/vue/openai-chatgpt';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 
@@ -9,9 +9,17 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
+import { jsonHeaders } from '@/composables/useAgentNative';
 import { useConnectChannelDialog } from '@/composables/useConnectChannelDialog';
+import { openPostComposer } from '@/composables/useGlobalPostComposer';
 import { useWorkspaceAbilities } from '@/composables/useWorkspaceAbilities';
 import AppLayout from '@/layouts/AppLayout.vue';
+import {
+    DESIGN_VIBES,
+    visualToPngFile,
+    type DesignVibe,
+    type GeneratedVisualsResponse,
+} from '@/lib/aiVisuals';
 import { filled } from '@/lib/helpers';
 import { edit as editPost } from '@/routes/app/posts';
 import { draft, generate, index, prepare } from '@/routes/goodform/brain';
@@ -56,7 +64,7 @@ const props = defineProps<{
         connected: boolean;
         manage_usage_url: string;
     } | null;
-    channels: { id: string; label: string; platform: string }[];
+    channelOptions: { id: string; label: string; platform: string }[];
     brandProfile: { configured: boolean; can_manage: boolean };
     run: BrainRun | null;
     history: {
@@ -172,7 +180,7 @@ watch(
     },
 );
 
-const hasChannels = computed(() => filled(props.channels));
+const hasChannels = computed(() => filled(props.channelOptions));
 const hasHistory = computed(() => filled(props.history));
 const providerLabel = computed(() => {
     const id = (props.provider.provider ?? '').trim();
@@ -238,7 +246,7 @@ watch(
         creation.clearErrors();
         const channelId = props.run?.brief.channel_id;
         if (
-            props.channels.some((channel) => channel.id === channelId) &&
+            props.channelOptions.some((channel) => channel.id === channelId) &&
             filled(channelId)
         ) {
             creation.channel_id = channelId;
@@ -332,6 +340,59 @@ const createDraft = (id: BrainCandidateId): void => {
 const creating = (id: BrainCandidateId): boolean =>
     creation.processing && creation.candidate_id === id;
 
+const visualVibe = ref<DesignVibe>('editorial');
+const generatingVisualCandidate = ref<BrainCandidateId | null>(null);
+const visualError = ref('');
+
+const openCandidateWithVisuals = async (candidate: {
+    id: BrainCandidateId;
+    title: string;
+    hook: string;
+    publishable_text: string;
+}): Promise<void> => {
+    if (generatingVisualCandidate.value !== null) return;
+    generatingVisualCandidate.value = candidate.id;
+    visualError.value = '';
+    try {
+        const res = await fetch('/posts/ai/visuals', {
+            method: 'POST',
+            headers: jsonHeaders(),
+            body: JSON.stringify({
+                caption: candidate.publishable_text,
+                prompt: `${candidate.title}: ${candidate.hook}`,
+                vibe: visualVibe.value,
+                aspect_ratio: '4:5',
+                count: 3,
+                chatgpt_consent: true,
+            }),
+        });
+        const data = (await res.json()) as Partial<GeneratedVisualsResponse> & {
+            message?: string;
+        };
+        if (!res.ok || !Array.isArray(data.images)) {
+            throw new Error(data.message || 'Could not generate visuals right now.');
+        }
+        const files = await Promise.all(
+            data.images.map((item, idx) => visualToPngFile(item, idx)),
+        );
+        openPostComposer({
+            socialAccountIds: creation.channel_id ? [creation.channel_id] : [],
+            draft: {
+                content: candidate.publishable_text,
+                media: [],
+                scheduled_at: null,
+                label_ids: [],
+                files,
+            },
+        });
+    } catch (err) {
+        visualError.value =
+            err instanceof Error ? err.message : 'Could not generate visuals right now.';
+    } finally {
+        generatingVisualCandidate.value = null;
+    }
+};
+
 const getHistoryUrl = (id: string): string => index.url({ query: { run: id } });
 
 const getDraftUrl = (id: BrainCandidateId): string | null => {
@@ -385,286 +446,313 @@ const dateLabel = (value: string): string => new Date(value).toLocaleString();
             class="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-8 md:px-8"
         >
             <header class="max-w-2xl">
-                <IconSparkles
-                    class="mb-3 size-6 text-[#bd7656]"
-                    aria-hidden="true"
-                />
-                <h1
-                    class="font-heading text-3xl font-semibold tracking-tight md:text-4xl"
-                >
+                <h1 class="font-heading text-3xl font-semibold tracking-tight">
                     Brain Studio
                 </h1>
                 <p class="mt-2 text-sm text-muted-foreground">
-                    Compare three creative directions using your voice,
-                    production constraints, and the evidence you choose to
-                    share.
+                    Choose a post and a format to compare three ideas for your
+                    next draft.
                 </p>
             </header>
 
-            <section
-                v-if="chatgpt"
-                class="space-y-3 rounded-xl border bg-card p-4"
-            >
-                <div>
-                    <h2 class="font-semibold">ChatGPT plan</h2>
-                    <p
-                        v-if="provider.configured"
-                        class="text-sm text-muted-foreground"
-                    >
-                        Using ChatGPT plan<span v-if="chatgpt.email">
-                            · {{ chatgpt.email }}</span
+            <div class="divide-y border-y">
+                <details
+                    v-if="chatgpt"
+                    :open="
+                        !provider.configured ||
+                        chatgptSignInError ||
+                        !!chatgptConnection.errors.chatgpt
+                    "
+                    class="space-y-3 py-4"
+                >
+                    <summary class="cursor-pointer text-sm font-medium">
+                        ChatGPT
+                        <span class="ms-2 font-normal text-muted-foreground">{{
+                            provider.configured
+                                ? provider.model
+                                : 'Connection required'
+                        }}</span>
+                    </summary>
+                    <div>
+                        <p
+                            v-if="provider.configured"
+                            class="text-sm text-muted-foreground"
                         >
-                        · {{ provider.model }}
+                            Connected<span v-if="chatgpt.email">
+                                · {{ chatgpt.email }}</span
+                            >
+                        </p>
+                        <p
+                            v-else-if="chatgpt.connected"
+                            class="text-sm text-muted-foreground"
+                        >
+                            Plan usage is unavailable. Check your ChatGPT
+                            settings, then reconnect.
+                        </p>
+                        <p v-else class="text-sm text-muted-foreground">
+                            Use your ChatGPT plan to generate directions from a
+                            brief you choose to share.
+                        </p>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <Button
+                            v-if="!chatgpt.connected"
+                            data-oai-siwc-button
+                            class="bg-black text-white hover:bg-black/85"
+                            :loading="chatgptSignIn.processing"
+                            @click="startChatGptSignIn"
+                        >
+                            <OpenaiChatgpt class="size-4" aria-hidden="true" />
+                            Continue with ChatGPT
+                        </Button>
+                        <Button
+                            v-if="!provider.configured"
+                            variant="outline"
+                            :loading="checkingConnection"
+                            @click="refreshConnection"
+                        >
+                            Check connection
+                        </Button>
+                        <Button
+                            v-if="chatgpt.connected"
+                            variant="ghost"
+                            :loading="chatgptSignIn.processing"
+                            :disabled="chatgptConnection.processing"
+                            @click="startChatGptSignIn"
+                        >
+                            Reconnect
+                        </Button>
+                        <Button
+                            v-if="chatgpt.connected"
+                            variant="outline"
+                            :loading="chatgptConnection.processing"
+                            :disabled="chatgptSignIn.processing"
+                            @click="chatgptConnection.delete(disconnect.url())"
+                        >
+                            Disconnect
+                        </Button>
+                        <a
+                            :href="chatgpt.manage_usage_url"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            class="px-2 text-sm underline"
+                        >
+                            Manage usage
+                        </a>
+                    </div>
+                    <p
+                        v-if="chatgptSignInUrl"
+                        class="text-sm text-muted-foreground"
+                        role="status"
+                    >
+                        Finish signing in in your browser, then return to
+                        Goodform.
+                        <a :href="chatgptSignInUrl" class="underline"
+                            >Open ChatGPT sign-in again</a
+                        >
                     </p>
                     <p
-                        v-else-if="chatgpt.connected"
-                        class="text-sm text-muted-foreground"
+                        v-if="chatgptSignInError"
+                        class="text-sm text-destructive"
+                        role="alert"
                     >
-                        Plan usage is unavailable. Check your ChatGPT settings,
-                        then reconnect.
+                        Goodform couldn’t open ChatGPT sign-in. Try again in a
+                        moment.
                     </p>
-                    <p v-else class="text-sm text-muted-foreground">
-                        Use your ChatGPT plan to generate directions from a
-                        brief you choose to share.
+                    <p
+                        v-if="chatgptConnection.errors.chatgpt"
+                        class="text-sm text-destructive"
+                        role="alert"
+                    >
+                        {{ chatgptConnection.errors.chatgpt }}
                     </p>
-                </div>
-                <div class="flex flex-wrap items-center gap-2">
-                    <Button
-                        v-if="!chatgpt.connected"
-                        data-oai-siwc-button
-                        class="bg-black text-white hover:bg-black/85"
-                        :loading="chatgptSignIn.processing"
-                        @click="startChatGptSignIn"
-                    >
-                        <OpenaiChatgpt class="size-4" aria-hidden="true" />
-                        Continue with ChatGPT
-                    </Button>
-                    <Button
-                        v-if="!provider.configured"
-                        variant="outline"
-                        :loading="checkingConnection"
-                        @click="refreshConnection"
-                    >
-                        Check connection
-                    </Button>
-                    <Button
-                        v-if="chatgpt.connected"
-                        variant="ghost"
-                        :loading="chatgptSignIn.processing"
-                        :disabled="chatgptConnection.processing"
-                        @click="startChatGptSignIn"
-                    >
-                        Reconnect
-                    </Button>
-                    <Button
-                        v-if="chatgpt.connected"
-                        variant="outline"
-                        :loading="chatgptConnection.processing"
-                        :disabled="chatgptSignIn.processing"
-                        @click="chatgptConnection.delete(disconnect.url())"
-                    >
-                        Disconnect
-                    </Button>
-                    <a
-                        :href="chatgpt.manage_usage_url"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        class="px-2 text-sm underline"
-                    >
-                        Manage usage
-                    </a>
-                </div>
-                <p
-                    v-if="chatgptSignInUrl"
-                    class="text-sm text-muted-foreground"
+                </details>
+
+                <section
+                    v-else
+                    class="space-y-2 py-4 text-sm"
+                    :class="{ 'border-dashed': !provider.configured }"
                     role="status"
                 >
-                    Finish signing in in your browser, then return to Goodform.
-                    <a :href="chatgptSignInUrl" class="underline"
-                        >Open ChatGPT sign-in again</a
+                    <div
+                        class="flex flex-wrap items-center justify-between gap-2"
                     >
-                </p>
-                <p
-                    v-if="chatgptSignInError"
-                    class="text-sm text-destructive"
-                    role="alert"
-                >
-                    Goodform couldn’t open ChatGPT sign-in. Try again in a
-                    moment.
-                </p>
-                <p
-                    v-if="chatgptConnection.errors.chatgpt"
-                    class="text-sm text-destructive"
-                    role="alert"
-                >
-                    {{ chatgptConnection.errors.chatgpt }}
-                </p>
-            </section>
-
-            <section
-                v-else
-                class="space-y-2 rounded-xl border bg-card p-4 text-sm"
-                :class="{ 'border-dashed': !provider.configured }"
-                role="status"
-            >
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                    <p class="font-medium text-foreground">
-                        {{ providerLabel
-                        }}<span
-                            v-if="provider.configured && provider.model"
-                            class="font-normal text-muted-foreground"
-                        >
-                            · {{ provider.model }}</span
-                        >
-                    </p>
-                    <Badge
-                        :variant="provider.configured ? 'success' : 'secondary'"
-                    >
-                        {{ provider.configured ? 'Active' : 'Setup required' }}
-                    </Badge>
-                </div>
-                <p v-if="!provider.configured" class="text-muted-foreground">
-                    You can prepare a brief now. Configure an API key (<code
-                        class="text-xs"
-                        >OPENAI_API_KEY</code
-                    >, <code class="text-xs">GEMINI_API_KEY</code>, or
-                    <code class="text-xs">ANTHROPIC_API_KEY</code> +
-                    <code class="text-xs">GOODFORM_BRAIN_PROVIDER</code>),
-                    ChatGPT Plan (<code class="text-xs"
-                        >GOODFORM_CHATGPT_PLAN=true</code
-                    >
-                    on local Mac), or Local Ollama (<code class="text-xs"
-                        >GOODFORM_BRAIN_PROVIDER=ollama</code
-                    >,
-                    <code class="text-xs"
-                        >OLLAMA_URL=http://127.0.0.1:11434/v1</code
-                    >, <code class="text-xs">OLLAMA_TEXT_MODEL=qwen3:8b</code>)
-                    before generating directions.
-                </p>
-            </section>
-
-            <section
-                class="space-y-3 rounded-xl border bg-card p-5"
-                aria-labelledby="brand-profile-heading"
-            >
-                <div>
-                    <h2
-                        id="brand-profile-heading"
-                        class="text-lg font-semibold"
-                    >
-                        Brand profile
-                    </h2>
-                    <p class="mt-1 text-sm text-muted-foreground">
-                        Add your brand’s audience, voice, offers, and content
-                        guidelines in a Markdown file. You can review its
-                        contents in the prepared brief before sending them to
-                        AI.
-                    </p>
-                </div>
-                <p class="text-sm" role="status">
-                    {{
-                        brandProfile.configured
-                            ? 'A brand profile is saved for this workspace.'
-                            : 'No brand profile has been added.'
-                    }}
-                </p>
-                <form
-                    v-if="brandProfile.can_manage"
-                    class="space-y-3"
-                    @submit.prevent="uploadBrandProfile"
-                >
-                    <label class="grid max-w-md gap-1.5 text-sm font-medium">
-                        Brand Markdown file
-                        <input
-                            ref="brandFileInput"
-                            type="file"
-                            accept=".md"
-                            aria-describedby="brand-file-help"
-                            :aria-invalid="
-                                Boolean(brandUpload.errors.brand_file)
-                            "
-                            :disabled="
-                                Boolean(brandUpload.brand_markdown.trim()) ||
-                                brandUpload.processing ||
-                                brandRemoval.processing
-                            "
-                            class="w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm file:mr-3 file:rounded-sm file:border-0 file:bg-muted file:px-2 file:py-1 file:text-sm file:text-foreground"
-                            @change="selectBrandFile"
-                        />
-                        <span
-                            id="brand-file-help"
-                            class="text-xs font-normal text-muted-foreground"
-                        >
-                            UTF-8 .md file, up to 24 KB.
-                        </span>
-                    </label>
-                    <label class="grid gap-1.5 text-sm font-medium">
-                        Or paste your brand Markdown
-                        <Textarea
-                            v-model="brandUpload.brand_markdown"
-                            rows="4"
-                            maxlength="24576"
-                            :disabled="
-                                Boolean(brandUpload.brand_file) ||
-                                brandUpload.processing ||
-                                brandRemoval.processing
-                            "
-                            placeholder="# Brand overview"
-                        />
-                    </label>
-                    <p
-                        v-if="brandUpload.errors.brand_markdown"
-                        class="text-sm text-destructive"
-                        role="alert"
-                    >
-                        {{ brandUpload.errors.brand_markdown }}
-                    </p>
-                    <p
-                        v-if="brandUpload.errors.brand_file"
-                        class="text-sm text-destructive"
-                        role="alert"
-                    >
-                        {{ brandUpload.errors.brand_file }}
-                    </p>
-                    <div class="flex flex-wrap gap-2">
-                        <Button
-                            type="submit"
-                            :loading="brandUpload.processing"
-                            :disabled="
-                                (!brandUpload.brand_file &&
-                                    !brandUpload.brand_markdown.trim()) ||
-                                brandRemoval.processing
+                        <p class="font-medium text-foreground">
+                            {{ providerLabel
+                            }}<span
+                                v-if="provider.configured && provider.model"
+                                class="font-normal text-muted-foreground"
+                            >
+                                · {{ provider.model }}</span
+                            >
+                        </p>
+                        <Badge
+                            :variant="
+                                provider.configured ? 'success' : 'secondary'
                             "
                         >
                             {{
-                                brandProfile.configured
-                                    ? 'Replace brand profile'
-                                    : 'Save brand profile'
+                                provider.configured
+                                    ? 'Active'
+                                    : 'Setup required'
                             }}
-                        </Button>
-                        <Button
-                            v-if="brandProfile.configured"
-                            type="button"
-                            variant="outline"
-                            :disabled="brandUpload.processing"
-                            :loading="brandRemoval.processing"
-                            @click="
-                                brandRemoval.delete(removeBrandProfile.url(), {
-                                    preserveScroll: true,
-                                })
-                            "
-                        >
-                            Remove brand profile
-                        </Button>
+                        </Badge>
                     </div>
-                </form>
-            </section>
+                    <p
+                        v-if="!provider.configured"
+                        class="text-muted-foreground"
+                    >
+                        You can prepare a brief now. Configure an API key (<code
+                            class="text-xs"
+                            >OPENAI_API_KEY</code
+                        >, <code class="text-xs">GEMINI_API_KEY</code>, or
+                        <code class="text-xs">ANTHROPIC_API_KEY</code> +
+                        <code class="text-xs">GOODFORM_BRAIN_PROVIDER</code>),
+                        ChatGPT Plan (<code class="text-xs"
+                            >GOODFORM_CHATGPT_PLAN=true</code
+                        >
+                        on local Mac), or Local Ollama (<code class="text-xs"
+                            >GOODFORM_BRAIN_PROVIDER=ollama</code
+                        >,
+                        <code class="text-xs"
+                            >OLLAMA_URL=http://127.0.0.1:11434/v1</code
+                        >,
+                        <code class="text-xs">OLLAMA_TEXT_MODEL=qwen3:8b</code>)
+                        before generating directions.
+                    </p>
+                </section>
 
-            <div class="grid items-start gap-5 lg:grid-cols-[1.4fr_1fr]">
-                <form
-                    class="space-y-4 rounded-xl border bg-card p-5"
-                    @submit.prevent="submitBrief"
+                <details
+                    class="space-y-4 py-4"
+                    :open="brandUpload.hasErrors || brandRemoval.hasErrors"
                 >
+                    <summary class="cursor-pointer text-sm font-medium">
+                        Brand profile
+                        <span
+                            role="status"
+                            class="ms-2 font-normal text-muted-foreground"
+                            >{{
+                                brandProfile.configured
+                                    ? 'Saved in this workspace'
+                                    : 'No profile saved'
+                            }}</span
+                        >
+                    </summary>
+                    <p
+                        v-if="brandProfile.can_manage"
+                        class="max-w-xl text-sm text-muted-foreground"
+                    >
+                        Upload or paste Markdown with your audience, voice and
+                        guidelines. You can review it in the brief before
+                        sharing.
+                    </p>
+                    <p v-else class="text-sm text-muted-foreground">
+                        A workspace admin can update the brand profile.
+                    </p>
+                    <form
+                        v-if="brandProfile.can_manage"
+                        class="space-y-3"
+                        @submit.prevent="uploadBrandProfile"
+                    >
+                        <label
+                            class="grid max-w-md gap-1.5 text-sm font-medium"
+                        >
+                            Brand Markdown file
+                            <input
+                                ref="brandFileInput"
+                                type="file"
+                                accept=".md"
+                                aria-describedby="brand-file-help"
+                                :aria-invalid="
+                                    Boolean(brandUpload.errors.brand_file)
+                                "
+                                :disabled="
+                                    Boolean(
+                                        brandUpload.brand_markdown.trim(),
+                                    ) ||
+                                    brandUpload.processing ||
+                                    brandRemoval.processing
+                                "
+                                class="w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm file:mr-3 file:rounded-sm file:border-0 file:bg-muted file:px-2 file:py-1 file:text-sm file:text-foreground"
+                                @change="selectBrandFile"
+                            />
+                            <span
+                                id="brand-file-help"
+                                class="text-xs font-normal text-muted-foreground"
+                            >
+                                UTF-8 .md file, up to 24 KB.
+                            </span>
+                        </label>
+                        <label class="grid gap-1.5 text-sm font-medium">
+                            Or paste your brand Markdown
+                            <Textarea
+                                v-model="brandUpload.brand_markdown"
+                                rows="4"
+                                maxlength="24576"
+                                :disabled="
+                                    Boolean(brandUpload.brand_file) ||
+                                    brandUpload.processing ||
+                                    brandRemoval.processing
+                                "
+                                placeholder="# Brand overview"
+                            />
+                        </label>
+                        <p
+                            v-if="brandUpload.errors.brand_markdown"
+                            class="text-sm text-destructive"
+                            role="alert"
+                        >
+                            {{ brandUpload.errors.brand_markdown }}
+                        </p>
+                        <p
+                            v-if="brandUpload.errors.brand_file"
+                            class="text-sm text-destructive"
+                            role="alert"
+                        >
+                            {{ brandUpload.errors.brand_file }}
+                        </p>
+                        <div class="flex flex-wrap gap-2">
+                            <Button
+                                type="submit"
+                                :loading="brandUpload.processing"
+                                :disabled="
+                                    (!brandUpload.brand_file &&
+                                        !brandUpload.brand_markdown.trim()) ||
+                                    brandRemoval.processing
+                                "
+                            >
+                                {{
+                                    brandProfile.configured
+                                        ? 'Replace brand profile'
+                                        : 'Save brand profile'
+                                }}
+                            </Button>
+                            <Button
+                                v-if="brandProfile.configured"
+                                type="button"
+                                variant="outline"
+                                :disabled="brandUpload.processing"
+                                :loading="brandRemoval.processing"
+                                @click="
+                                    brandRemoval.delete(
+                                        removeBrandProfile.url(),
+                                        {
+                                            preserveScroll: true,
+                                        },
+                                    )
+                                "
+                            >
+                                Remove brand profile
+                            </Button>
+                        </div>
+                    </form>
+                </details>
+            </div>
+
+            <div
+                class="grid items-start gap-8 lg:grid-cols-[minmax(0,2fr)_minmax(15rem,1fr)]"
+            >
+                <form class="min-w-0 space-y-5" @submit.prevent="submitBrief">
                     <h2 class="text-lg font-semibold">Creative brief</h2>
                     <div class="grid gap-3 sm:grid-cols-2">
                         <label class="grid gap-1.5 text-sm font-medium">
@@ -690,7 +778,7 @@ const dateLabel = (value: string): string => new Date(value).toLocaleString();
                             >
                                 <option value="">No channel history</option>
                                 <option
-                                    v-for="channel in channels"
+                                    v-for="channel in channelOptions"
                                     :key="channel.id"
                                     :value="channel.id"
                                 >
@@ -994,7 +1082,7 @@ const dateLabel = (value: string): string => new Date(value).toLocaleString();
                                 Choose a connected channel
                             </option>
                             <option
-                                v-for="channel in channels"
+                                v-for="channel in channelOptions"
                                 :key="channel.id"
                                 :value="channel.id"
                             >
@@ -1104,24 +1192,56 @@ const dateLabel = (value: string): string => new Date(value).toLocaleString();
                                 </ul>
                             </div>
                         </details>
-                        <Button
-                            v-if="getDraftUrl(candidate.id)"
-                            as-child
-                            variant="outline"
-                        >
-                            <Link :href="getDraftUrl(candidate.id)!"
-                                >Open draft</Link
+                        <div class="flex flex-wrap items-center gap-2">
+                            <Button
+                                v-if="getDraftUrl(candidate.id)"
+                                as-child
+                                variant="outline"
                             >
-                        </Button>
-                        <Button
-                            v-else
-                            type="button"
-                            :disabled="!hasDraftChannel"
-                            :loading="creating(candidate.id)"
-                            @click="createDraft(candidate.id)"
+                                <Link :href="getDraftUrl(candidate.id)!"
+                                    >Open draft</Link
+                                >
+                            </Button>
+                            <Button
+                                v-else
+                                type="button"
+                                variant="outline"
+                                :disabled="!hasDraftChannel"
+                                :loading="creating(candidate.id)"
+                                @click="createDraft(candidate.id)"
+                            >
+                                Open in composer
+                            </Button>
+                            <select
+                                v-model="visualVibe"
+                                aria-label="Visual vibe"
+                                class="h-9 rounded-md border border-input bg-background px-2 text-xs"
+                                :disabled="generatingVisualCandidate !== null"
+                            >
+                                <option
+                                    v-for="v in DESIGN_VIBES"
+                                    :key="v.value"
+                                    :value="v.value"
+                                >
+                                    {{ v.label }}
+                                </option>
+                            </select>
+                            <Button
+                                type="button"
+                                :disabled="generatingVisualCandidate !== null"
+                                :loading="generatingVisualCandidate === candidate.id"
+                                @click="openCandidateWithVisuals(candidate)"
+                            >
+                                Visuals + Composer
+                            </Button>
+                        </div>
+                        <p
+                            v-if="visualError"
+                            class="text-xs text-destructive"
+                            role="alert"
                         >
-                            Open in composer
-                        </Button>
+                            {{ visualError }}
+                        </p>
                         <BrainQualityReview
                             :key="getFeedbackKey(candidate.id)"
                             :run-id="run.id"

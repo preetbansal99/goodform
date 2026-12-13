@@ -199,6 +199,192 @@ class ChatGptPlan
         throw new ChatGptPlanException('ChatGPT stopped before completing the request.');
     }
 
+    /**
+     * Generate a single image using the user's connected ChatGPT Plan OAuth token.
+     * Tries OpenAI /v1/responses (image_generation tool) first, then /v1/images/generations.
+     * Returns null on transport/scope refusal so callers can fall back cleanly.
+     *
+     * @return array{data_uri: string, mime: string, transport: string}|null
+     */
+    public function generateImage(
+        GoodformChatGptConnection $connection,
+        string $expectedClient,
+        string $prompt,
+        string $aspectRatio = '4:5',
+        string $quality = 'medium',
+    ): ?array {
+        $token = $this->accessToken($connection, $expectedClient);
+        $size = self::mapImageSize($aspectRatio);
+        $quality = in_array($quality, ['low', 'medium', 'high', 'auto'], true) ? $quality : 'medium';
+        $model = is_string($connection->registration['model'] ?? null) && $connection->registration['model'] !== ''
+            ? $connection->registration['model']
+            : (string) config('goodform_brain.model', 'gpt-4.1-mini');
+
+        $fromResponses = $this->tryResponsesImageGeneration($token, $model, $prompt, $size, $quality);
+        if ($fromResponses !== null) {
+            return $fromResponses;
+        }
+
+        return $this->tryDirectImagesGeneration($token, $prompt, $size, $quality);
+    }
+
+    public static function mapImageSize(string $aspectRatio): string
+    {
+        return match (trim($aspectRatio)) {
+            '9:16', '4:5' => '1024x1536',
+            default => '1024x1024',
+        };
+    }
+
+    /** @return array{data_uri: string, mime: string, transport: string}|null */
+    private function tryResponsesImageGeneration(
+        string $token,
+        string $model,
+        string $prompt,
+        string $size,
+        string $quality,
+    ): ?array {
+        try {
+            $response = $this->http()->withToken($token)->timeout(65)
+                ->post(self::RESOURCE.'/responses', [
+                    'model' => $model,
+                    'input' => $prompt,
+                    'tools' => [[
+                        'type' => 'image_generation',
+                        'size' => $size,
+                        'quality' => $quality,
+                        'output_format' => 'png',
+                    ]],
+                    'tool_choice' => ['type' => 'image_generation'],
+                    'store' => false,
+                ]);
+
+            if (! $response->successful()) {
+                Log::info('Goodform ChatGPT responses image generation declined.', ['status' => $response->status()]);
+
+                return null;
+            }
+
+            $raw = $response->body();
+            if (strlen($raw) > 16 * 1024 * 1024) {
+                return null;
+            }
+
+            $b64 = $this->extractImageBase64FromResponses($raw, strtolower((string) $response->header('Content-Type')));
+            if ($b64 === null) {
+                return null;
+            }
+
+            return $this->validateImageBase64($b64, 'chatgpt');
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /** @return array{data_uri: string, mime: string, transport: string}|null */
+    private function tryDirectImagesGeneration(
+        string $token,
+        string $prompt,
+        string $size,
+        string $quality,
+    ): ?array {
+        try {
+            $response = $this->http()->withToken($token)->timeout(50)
+                ->post(self::RESOURCE.'/images/generations', [
+                    'model' => 'gpt-image-1',
+                    'prompt' => $prompt,
+                    'size' => $size,
+                    'quality' => $quality,
+                    'output_format' => 'png',
+                    'n' => 1,
+                ]);
+
+            if (! $response->successful()) {
+                Log::info('Goodform ChatGPT direct image generation declined.', ['status' => $response->status()]);
+
+                return null;
+            }
+
+            $b64 = $response->json('data.0.b64_json');
+            if (! is_string($b64) || $b64 === '') {
+                return null;
+            }
+
+            return $this->validateImageBase64($b64, 'chatgpt');
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    private function extractImageBase64FromResponses(string $body, string $contentType): ?string
+    {
+        if (str_contains($contentType, 'text/event-stream')) {
+            foreach (preg_split('/\R/', $body) ?: [] as $line) {
+                if (! str_starts_with($line, 'data:')) {
+                    continue;
+                }
+                $event = json_decode(trim(substr($line, 5)), true);
+                if (! is_array($event)) {
+                    continue;
+                }
+                if (($event['type'] ?? null) === 'response.output_item.done'
+                    && ($event['item']['type'] ?? null) === 'image_generation_call'
+                    && is_string($event['item']['result'] ?? null)
+                    && $event['item']['result'] !== '') {
+                    return $event['item']['result'];
+                }
+                if (($event['type'] ?? null) === 'response.completed' && is_array($event['response']['output'] ?? null)) {
+                    foreach ($event['response']['output'] as $item) {
+                        if (($item['type'] ?? null) === 'image_generation_call' && is_string($item['result'] ?? null) && $item['result'] !== '') {
+                            return $item['result'];
+                        }
+                    }
+                }
+            }
+
+            return null;
+        }
+
+        $json = json_decode($body, true);
+        if (! is_array($json)) {
+            return null;
+        }
+
+        foreach (($json['output'] ?? []) as $item) {
+            if (($item['type'] ?? null) === 'image_generation_call' && is_string($item['result'] ?? null) && $item['result'] !== '') {
+                return $item['result'];
+            }
+        }
+
+        return null;
+    }
+
+    /** @return array{data_uri: string, mime: string, transport: string}|null */
+    private function validateImageBase64(string $b64, string $transport): ?array
+    {
+        $maxBytes = 10 * 1024 * 1024;
+        if (strlen($b64) > (int) ceil($maxBytes * 4 / 3) + 64) {
+            return null;
+        }
+
+        $bytes = base64_decode($b64, true);
+        if ($bytes === false || $bytes === '' || strlen($bytes) > $maxBytes) {
+            return null;
+        }
+
+        $finfo = new \finfo(FILEINFO_MIME_TYPE);
+        $mime = (string) $finfo->buffer($bytes);
+        if (! in_array($mime, ['image/png', 'image/jpeg', 'image/webp'], true)) {
+            return null;
+        }
+
+        return [
+            'data_uri' => 'data:'.$mime.';base64,'.$b64,
+            'mime' => $mime,
+            'transport' => $transport,
+        ];
+    }
+
     /** @return array<string, mixed> */
     private function result(string $text): array
     {

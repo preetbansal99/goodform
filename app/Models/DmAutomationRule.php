@@ -12,6 +12,10 @@ class DmAutomationRule extends Model
 {
     use HasUuids;
 
+    public const string APPROVAL_PER_DM = 'per_dm';
+
+    public const string APPROVAL_RULE_APPROVED = 'rule_approved';
+
     protected $fillable = [
         'workspace_id',
         'name',
@@ -21,6 +25,9 @@ class DmAutomationRule extends Model
         'reply_template',
         'hourly_cap',
         'require_human_approval',
+        'approval_mode',
+        'approved_at',
+        'approved_by_user_id',
         'active',
     ];
 
@@ -30,6 +37,7 @@ class DmAutomationRule extends Model
             'keywords' => 'array',
             'hourly_cap' => 'integer',
             'require_human_approval' => 'boolean',
+            'approved_at' => 'datetime',
             'active' => 'boolean',
         ];
     }
@@ -37,5 +45,23 @@ class DmAutomationRule extends Model
     public function workspace(): BelongsTo
     {
         return $this->belongsTo(Workspace::class);
+    }
+
+    public function isRuleApproved(): bool
+    {
+        return $this->approval_mode === self::APPROVAL_RULE_APPROVED
+            && $this->approved_at !== null;
+    }
+
+    public function ruleDigest(): string
+    {
+        return hash('sha256', json_encode([
+            'id' => $this->id,
+            'platform' => $this->platform,
+            'trigger_event' => $this->trigger_event,
+            'keywords' => $this->keywords ?? [],
+            'reply_template' => $this->reply_template,
+            'hourly_cap' => (int) $this->hourly_cap,
+        ], JSON_THROW_ON_ERROR));
     }
 }

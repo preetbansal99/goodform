@@ -10,14 +10,47 @@ use App\Http\Controllers\Controller;
 use App\Models\OAuthReauthToken;
 use App\Models\Post;
 use App\Models\ShareableReport;
+use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
 class GoodformPublicController extends Controller
 {
-    public function review(string $token, RecordExternalGuestApproval $recorder): Response
+    public function review(Request $request, string $token, RecordExternalGuestApproval $recorder): Response
     {
+        $batchParam = trim((string) $request->query('batch', ''));
+        $tokens = $batchParam !== ''
+            ? array_values(array_unique(array_filter(array_map('trim', explode(',', $token.','.$batchParam)))))
+            : [$token];
+
+        if (count($tokens) > 1) {
+            $items = [];
+            foreach ($tokens as $itemToken) {
+                try {
+                    $items[] = [
+                        'token' => $itemToken,
+                        'review' => $recorder->inspect($itemToken),
+                        'error' => null,
+                    ];
+                } catch (ValidationException $e) {
+                    $items[] = [
+                        'token' => $itemToken,
+                        'review' => null,
+                        'error' => $e->getMessage(),
+                    ];
+                }
+            }
+
+            return Inertia::render('goodform/PublicReview', [
+                'token' => $token,
+                'review' => $items[0]['review'] ?? null,
+                'batch' => $items,
+                'batchTitle' => trim((string) $request->query('title', 'Campaign Batch Review')),
+                'error' => null,
+            ]);
+        }
+
         try {
             $payload = $recorder->inspect($token);
             $error = null;
@@ -29,6 +62,8 @@ class GoodformPublicController extends Controller
         return Inertia::render('goodform/PublicReview', [
             'token' => $token,
             'review' => $payload,
+            'batch' => null,
+            'batchTitle' => null,
             'error' => $error,
         ]);
     }

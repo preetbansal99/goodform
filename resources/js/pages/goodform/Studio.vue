@@ -1,6 +1,4 @@
 <script setup lang="ts">
-import { jsonHeaders } from '@/composables/useAgentNative';
-import { competitor } from '@/routes/goodform/tools';
 import { Head, Link, router } from '@inertiajs/vue3';
 import { ref } from 'vue';
 
@@ -10,7 +8,9 @@ import InstagramGridPlanner, {
     type GridPostItem,
 } from '@/components/goodform/InstagramGridPlanner.vue';
 import PostingStreakBadge from '@/components/goodform/PostingStreakBadge.vue';
+import { jsonHeaders } from '@/composables/useAgentNative';
 import AppLayout from '@/layouts/AppLayout.vue';
+import { competitor } from '@/routes/goodform/tools';
 
 defineProps<{
     streak: {
@@ -88,7 +88,7 @@ async function saveReference() {
                     <h1
                         class="font-heading text-3xl font-semibold tracking-tight"
                     >
-                        Goodform Studio
+                        Creative studio
                     </h1>
                     <p class="mt-1 text-sm text-muted-foreground">
                         Build slides, check your feed and compare posting
@@ -103,13 +103,13 @@ async function saveReference() {
                     />
                     <Link
                         href="/workspace/inbox"
-                        class="rounded-lg border px-3 py-1.5 text-xs font-medium hover:bg-muted"
+                        class="text-sm font-medium hover:underline"
                     >
                         Social Inbox
                     </Link>
                     <Link
                         href="/workspace/recipes"
-                        class="rounded-lg border px-3 py-1.5 text-xs font-medium hover:bg-muted"
+                        class="text-sm font-medium hover:underline"
                     >
                         Agent Recipes
                     </Link>
@@ -142,25 +142,44 @@ async function saveReference() {
 
                 <div class="space-y-4">
                     <div class="rounded-xl border bg-card p-5">
-                        <h2 class="text-sm font-semibold">
-                            Most frequent posting times ({{ heatmap.timezone }})
-                        </h2>
+                        <h2 class="text-sm font-semibold">Posting times</h2>
                         <p class="mt-1 text-xs text-muted-foreground">
-                            Based on {{ heatmap.sample_size }} published posts.
-                            Frequency alone cannot predict reach.
+                            {{ heatmap.sample_size }} published posts ·
+                            {{ heatmap.timezone }}
                         </p>
-                        <div class="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                        <div class="mt-3 divide-y">
                             <div
                                 v-for="slot in heatmap.top_slots"
                                 :key="`${slot.day}-${slot.hour}`"
-                                class="rounded-lg border bg-muted/40 p-2.5 text-xs"
+                                class="grid grid-cols-[7rem_1fr_auto] items-center gap-4 py-3 text-sm tabular-nums"
                             >
                                 <p class="font-semibold">
                                     {{ slot.day }} ·
                                     {{ String(slot.hour).padStart(2, '0') }}:00
                                 </p>
-                                <p class="text-muted-foreground">
-                                    {{ slot.score }} posts
+                                <div
+                                    aria-hidden="true"
+                                    class="h-2 overflow-hidden rounded-sm bg-muted"
+                                >
+                                    <div
+                                        class="h-full bg-violet-600 dark:bg-primary"
+                                        :style="{
+                                            width:
+                                                (100 * slot.score) /
+                                                    Math.max(
+                                                        1,
+                                                        ...heatmap.top_slots.map(
+                                                            (item) =>
+                                                                item.score,
+                                                        ),
+                                                    ) +
+                                                '%',
+                                        }"
+                                    ></div>
+                                </div>
+                                <p class="w-16 text-end text-muted-foreground">
+                                    {{ slot.score }}
+                                    {{ slot.score === 1 ? 'post' : 'posts' }}
                                 </p>
                             </div>
                         </div>
@@ -168,11 +187,12 @@ async function saveReference() {
 
                     <div class="rounded-xl border bg-card p-5">
                         <h2 class="text-sm font-semibold">
-                            Competitor Watchlist ({{ competitors.count }})
+                            Competitor watchlist ({{ competitors.count }})
                         </h2>
                         <p class="mt-1 text-xs text-muted-foreground">
-                            Avg ER: {{ competitors.avg_engagement_rate }}% · Avg
-                            cadence: {{ competitors.avg_posts_per_week }}/wk
+                            Average engagement
+                            {{ competitors.avg_engagement_rate }}% ·
+                            {{ competitors.avg_posts_per_week }} posts per week
                         </p>
                         <div
                             v-if="competitors.competitors.length === 0"
@@ -203,10 +223,9 @@ async function saveReference() {
                             @submit.prevent="saveReference"
                         >
                             <p>
-                                Manual Instagram benchmarks. Enter the same
-                                handle to update its figures. Today checks fresh
-                                Trend Desk titles for these handles. This
-                                doesn’t fetch private account data.
+                                Enter an Instagram handle and your own figures.
+                                Reuse a handle to update it. Today shows
+                                mentions in Trend Desk titles.
                             </p>
                             <label
                                 >Account

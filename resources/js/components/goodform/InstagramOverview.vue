@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { Link, useForm, usePage } from '@inertiajs/vue3';
+import { computed, ref } from 'vue';
+
 import { index as audience } from '@/actions/App/Http/Controllers/App/GoodformAudienceController';
 import { index as brain } from '@/actions/App/Http/Controllers/App/GoodformBrainController';
 import home from '@/actions/App/Http/Controllers/App/GoodformController';
@@ -7,8 +10,6 @@ import InstagramSyncStatus from '@/components/goodform/InstagramSyncStatus.vue';
 import { openPostComposer } from '@/composables/useGlobalPostComposer';
 import { prepare } from '@/routes/goodform/brain';
 import type { InstagramHistoryStatus } from '@/types/goodform-instagram-sync';
-import { Link, useForm, usePage } from '@inertiajs/vue3';
-import { computed, ref } from 'vue';
 
 interface Publication {
     id: string;
@@ -73,6 +74,18 @@ const choice = computed(
         props.account.options[0],
 );
 const source = computed(() => choice.value?.source);
+const comparison = computed(() => {
+    const selected = choice.value;
+    if (!selected) return [];
+    const bars = [{ label: 'Views', value: selected.source.views }];
+    if (selected.format_count > 1 && selected.median_views !== null) {
+        bars.push({
+            label: `Median · ${selected.format_count} posts in this format`,
+            value: selected.median_views,
+        });
+    }
+    return bars;
+});
 const guidance = computed(
     () =>
         (
@@ -103,18 +116,25 @@ const startDraft = (content: string) =>
 const number = (n: number | null) => n?.toLocaleString() ?? '—';
 </script>
 <template>
-    <section class="min-w-0 space-y-6">
+    <section class="min-w-0 space-y-5">
         <div
             class="flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground"
         >
-            <div class="flex flex-wrap gap-x-4 gap-y-1">
-                <span>Instagram</span
+            <div class="flex flex-wrap gap-x-4 gap-y-1 tabular-nums">
+                <span class="font-medium text-foreground">Instagram</span
                 ><span
                     v-if="account.followers !== null"
                     :title="account.followers_date ?? ''"
                     >{{ number(account.followers) }} followers</span
-                ><span>{{ account.feed_count }} feed posts</span
-                ><span>{{ account.active_count }} active Stories</span>
+                ><span
+                    >{{ account.feed_count }}
+                    {{
+                        account.feed_count === 1 ? 'feed post' : 'feed posts'
+                    }}</span
+                ><span
+                    >{{ account.active_count }} active
+                    {{ account.active_count === 1 ? 'Story' : 'Stories' }}</span
+                >
             </div>
             <Link
                 :href="audience.url({ query: { channel: account.id } })"
@@ -136,47 +156,40 @@ const number = (n: number | null) => n?.toLocaleString() ?? '—';
         </div>
         <div
             v-if="source && choice"
-            class="grid overflow-hidden rounded-lg border lg:grid-cols-[2fr_3fr]"
+            class="grid overflow-hidden rounded-xl border bg-card lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]"
         >
             <aside
-                class="min-w-0 bg-[#f2ecdf] p-6 text-[#302d23] md:p-8 dark:bg-[#302e26] dark:text-[#f6efdd]"
+                class="min-w-0 border-b bg-muted/40 p-5 md:p-6 lg:border-e lg:border-b-0"
             >
-                <p class="text-xs font-semibold tracking-widest uppercase">
+                <p class="text-sm font-medium text-muted-foreground">
                     {{ choice.reason }} · {{ source.format }}
                 </p>
                 <h2
-                    class="my-5 font-serif text-3xl leading-tight text-balance wrap-anywhere"
+                    class="mt-2 mb-3 font-heading text-2xl leading-tight font-medium text-balance wrap-anywhere"
                 >
                     {{
                         source.caption.split('\n')[0].slice(0, 110) ||
                         'Your top post'
                     }}
                 </h2>
-                <p class="mb-6 text-xs opacity-80">
-                    {{ date(source.published_at) }} ·
-                    {{ number(source.saves) }} saves
+                <p class="mb-5 text-sm text-muted-foreground">
+                    {{ date(source.published_at)
+                    }}<span v-if="source.saves !== null">
+                        · {{ number(source.saves) }}
+                        {{ source.saves === 1 ? 'save' : 'saves' }}</span
+                    >
                 </p>
-                <div
-                    v-for="bar in [
-                        { label: 'Views', value: source.views },
-                        {
-                            label:
-                                'Median (' +
-                                choice.format_count +
-                                ' of this format)',
-                            value: choice.median_views,
-                        },
-                    ]"
-                    :key="bar.label"
-                    class="mb-4"
-                >
-                    <div class="mb-1 flex justify-between gap-2 text-sm">
+                <div v-for="bar in comparison" :key="bar.label" class="mb-4">
+                    <div class="mb-2 flex justify-between gap-2 text-sm">
                         <span>{{ bar.label }}</span
                         ><strong class="tabular-nums">{{
                             number(bar.value)
                         }}</strong>
                     </div>
-                    <div class="h-1.5 bg-current/10">
+                    <div
+                        v-if="comparison.length > 1 && source.views !== null"
+                        class="h-2 overflow-hidden rounded-sm bg-foreground/5"
+                    >
                         <div
                             :style="{
                                 width:
@@ -191,16 +204,25 @@ const number = (n: number | null) => n?.toLocaleString() ?? '—';
                             class="h-full"
                             :class="
                                 bar.label === 'Views'
-                                    ? 'bg-[#a24b29] dark:bg-[#eca477]'
-                                    : 'bg-current/45'
+                                    ? 'bg-violet-600 dark:bg-primary'
+                                    : 'bg-muted-foreground/60'
                             "
                         ></div>
                     </div>
                 </div>
-                <p class="text-xs leading-relaxed opacity-80">
-                    Lifetime views across
-                    {{ account.experiment?.measured_count ?? 0 }} measured
-                    posts. Older posts have had longer to collect views.
+                <p class="text-xs leading-relaxed text-muted-foreground">
+                    <template v-if="source.views === null"
+                        >Instagram hasn’t supplied a view count for this
+                        post.</template
+                    >
+                    <template v-else-if="comparison.length === 1"
+                        >A comparison appears when another post in this format
+                        has views.</template
+                    >
+                    <template v-else
+                        >Lifetime views include more time for older
+                        posts.</template
+                    >
                 </p>
                 <Link
                     class="mt-5 inline-block text-sm font-medium underline underline-offset-4"
@@ -216,11 +238,11 @@ const number = (n: number | null) => n?.toLocaleString() ?? '—';
                     >Prepare a brief from this post</Link
                 >
             </aside>
-            <div class="min-w-0 bg-card p-6 md:p-8">
+            <div class="min-w-0 p-5 md:p-6">
                 <h2
                     class="mb-2 font-heading text-2xl font-semibold tracking-tight"
                 >
-                    Make a follow-up
+                    Plan a follow-up
                 </h2>
                 <p class="mb-5 text-sm leading-relaxed text-muted-foreground">
                     {{ guidance }}
@@ -264,7 +286,7 @@ const number = (n: number | null) => n?.toLocaleString() ?? '—';
                         </select>
                         <button
                             type="submit"
-                            class="rounded-md bg-foreground px-4 py-2 text-sm font-medium text-background disabled:opacity-60"
+                            class="rounded-lg bg-foreground px-4 py-2 text-sm font-medium text-background hover:opacity-85 disabled:opacity-60"
                             :disabled="plan.processing"
                         >
                             {{
@@ -308,7 +330,7 @@ const number = (n: number | null) => n?.toLocaleString() ?? '—';
                 </form>
                 <details>
                     <summary class="cursor-pointer text-sm font-medium">
-                        Just write a caption
+                        Write a caption
                     </summary>
                     <div class="pt-3">
                         <WritingAssistantPanel
@@ -350,16 +372,10 @@ const number = (n: number | null) => n?.toLocaleString() ?? '—';
                     {{ tab ? 'Stories' : 'Feed posts' }}
                 </button>
             </div>
-            <details class="text-sm">
-                <summary class="cursor-pointer text-muted-foreground">
-                    Sync details
-                </summary>
-                <InstagramSyncStatus
-                    class="mt-3"
-                    :channel-id="account.id"
-                    :sync="account.sync"
-                />
-            </details>
+            <InstagramSyncStatus
+                :channel-id="account.id"
+                :sync="account.sync"
+            />
         </div>
         <div class="divide-y border-t">
             <p
@@ -371,9 +387,9 @@ const number = (n: number | null) => n?.toLocaleString() ?? '—';
             <article
                 v-for="item in stories ? account.stories : account.feed"
                 :key="item.id"
-                class="grid items-center gap-3 py-4 text-sm md:grid-cols-[minmax(0,1fr)_auto_auto] md:gap-7"
+                class="grid grid-cols-[1fr_auto] items-center gap-3 py-4 text-sm md:grid-cols-[minmax(0,1fr)_auto_auto] md:gap-6"
             >
-                <div class="min-w-0">
+                <div class="col-span-full min-w-0 md:col-span-1">
                     <p class="line-clamp-2 wrap-anywhere" :title="item.caption">
                         {{ item.caption || date(item.published_at) }}
                     </p>
@@ -381,7 +397,9 @@ const number = (n: number | null) => n?.toLocaleString() ?? '—';
                         <span class="capitalize">{{ item.format }}</span> ·
                         {{
                             item.expires_at
-                                ? 'Story ends ' + date(item.expires_at)
+                                ? (Date.parse(item.expires_at) > Date.now()
+                                      ? 'Ends '
+                                      : 'Ended ') + date(item.expires_at)
                                 : date(item.published_at)
                         }}
                         <a
@@ -398,7 +416,9 @@ const number = (n: number | null) => n?.toLocaleString() ?? '—';
                         >
                     </p>
                 </div>
-                <div class="flex gap-5 tabular-nums md:text-right">
+                <div
+                    class="grid grid-cols-3 gap-3 tabular-nums md:gap-5 md:text-right"
+                >
                     <div
                         v-for="(value, label) in {
                             Views: item.views,
@@ -406,7 +426,7 @@ const number = (n: number | null) => n?.toLocaleString() ?? '—';
                             Saves: item.saves,
                         }"
                         :key="label"
-                        class="min-w-12"
+                        class="min-w-12 md:w-16"
                     >
                         {{ number(value)
                         }}<span class="block text-xs text-muted-foreground">{{

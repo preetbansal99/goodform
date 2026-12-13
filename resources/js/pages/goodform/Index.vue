@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { useAgentRunStore } from '@/stores/useAgentRunStore';
 import { Head, Link, usePage } from '@inertiajs/vue3';
 import { IconArrowRight, IconLink } from '@tabler/icons-vue';
 import { computed } from 'vue';
@@ -11,7 +10,6 @@ import InstagramOverview, {
     type InstagramOverview as InstagramOverviewData,
 } from '@/components/goodform/InstagramOverview.vue';
 import { useConnectChannelDialog } from '@/composables/useConnectChannelDialog';
-import { index as draftChat } from '@/routes/goodform/chat';
 import { openPostComposer } from '@/composables/useGlobalPostComposer';
 import { getPlatformLabel } from '@/composables/usePlatformLogo';
 import { useWorkspaceAbilities } from '@/composables/useWorkspaceAbilities';
@@ -19,6 +17,8 @@ import AppLayout from '@/layouts/AppLayout.vue';
 import { formatNumberCompact } from '@/lib/utils';
 import { insights } from '@/routes/app';
 import { channels as channelSettings } from '@/routes/app/workspace';
+import { index as draftChat } from '@/routes/goodform/chat';
+import { useAgentRunStore } from '@/stores/useAgentRunStore';
 import type { AnalyticsReport } from '@/types/analytics';
 import type { SidebarChannel } from '@/types/channel';
 
@@ -74,7 +74,7 @@ const metric = (value: number | null): string =>
     <AppLayout full-width>
         <Head title="Goodform workspace" />
         <div
-            class="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-8 md:px-8"
+            class="mx-auto flex w-full max-w-6xl min-w-0 flex-col gap-5 px-4 py-8 md:px-8"
         >
             <header
                 class="flex flex-wrap items-center justify-between gap-4 border-b pb-5"
@@ -83,7 +83,9 @@ const metric = (value: number | null): string =>
                     {{ instagram?.label || 'Your workspace' }}
                 </h1>
                 <div class="flex flex-wrap items-center gap-5 text-sm">
-                    <Link :href="draftChat.url()" class="rounded-md bg-foreground px-4 py-2 font-medium text-background">Chat</Link>
+                    <Link :href="draftChat.url()" class="hover:underline"
+                        >Chat</Link
+                    >
                     <Link :href="insights.url()" class="hover:underline"
                         >Insights</Link
                     >
@@ -93,7 +95,7 @@ const metric = (value: number | null): string =>
                     <button
                         v-if="connectedCount"
                         type="button"
-                        class="rounded-md border px-4 py-2 font-medium hover:bg-muted"
+                        class="rounded-lg bg-foreground px-4 py-2 font-medium text-background hover:opacity-85"
                         @click="
                             openPostComposer({
                                 socialAccountIds: instagram
@@ -115,9 +117,9 @@ const metric = (value: number | null): string =>
                 </div>
             </header>
             <section
-                class="flex flex-wrap items-baseline gap-x-5 gap-y-2 text-sm"
+                class="flex flex-wrap items-baseline gap-x-4 gap-y-2 text-sm tabular-nums"
             >
-                <h2 class="font-heading text-lg font-semibold">Today</h2>
+                <h2 class="font-medium">Today</h2>
                 <Link
                     v-if="today.conversations"
                     href="/workspace/inbox"
@@ -125,9 +127,17 @@ const metric = (value: number | null): string =>
                     >{{ today.conversations }} conversations in the last 24
                     hours</Link
                 >
-                <Link href="/schedule" class="hover:underline"
-                    >{{ today.drafts }} drafts · {{ today.pending }} awaiting
-                    review · {{ today.failed }} failed</Link
+                <Link
+                    href="/schedule"
+                    class="text-muted-foreground hover:underline"
+                    >{{ today.drafts }}
+                    {{ today.drafts === 1 ? 'draft' : 'drafts' }} ·
+                    {{ today.pending }} awaiting review<span
+                        v-if="today.failed"
+                        class="text-destructive"
+                    >
+                        · {{ today.failed }} failed</span
+                    ></Link
                 >
                 <Link
                     v-if="today.latest"
@@ -137,10 +147,10 @@ const metric = (value: number | null): string =>
                 >
                 <details
                     v-if="today.localMedia && instagram"
-                    class="text-amber-800 dark:text-amber-300"
+                    class="text-muted-foreground"
                 >
                     <summary class="cursor-pointer">
-                        Instagram media setup needed
+                        Publishing local media
                     </summary>
                     <p class="mt-2 max-w-xl">
                         This Mac stores files locally. Instagram needs a
@@ -234,7 +244,8 @@ const metric = (value: number | null): string =>
                 class="flex flex-wrap items-center gap-2 text-sm text-muted-foreground hover:underline"
             >
                 {{ report.range.start }} – {{ report.range.end }} ·
-                {{ metric(report.summary.posts.value) }} posts ·
+                {{ metric(report.summary.posts.value) }}
+                {{ report.summary.posts.value === 1 ? 'post' : 'posts' }} ·
                 {{ metric(report.summary.views.value) }} views
                 <span
                     v-if="
@@ -277,7 +288,7 @@ const metric = (value: number | null): string =>
                             </p>
                         </div>
                         <span
-                            class="shrink-0 rounded-lg bg-[#f8eee6] px-3 py-2 text-sm font-semibold text-[#392b25]"
+                            class="shrink-0 text-base font-semibold tabular-nums"
                             >{{ post.score }} / 100</span
                         >
                     </div>

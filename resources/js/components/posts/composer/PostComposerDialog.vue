@@ -948,11 +948,23 @@ const mediaErrorsFor = (groupKey: string | null): Record<number, string> => {
     );
 };
 const slidesOpen = ref(false);
-const addSlides = (files:File[]) => {
+const attachedDraftFiles = new WeakSet<File[]>();
+const addSlides = (files: File[]) => {
     uploaderFor(sharedStep.value ? null : openGroupKey.value).add(files);
-    slidesOpen.value=false;
+    slidesOpen.value = false;
 };
-onMounted(()=>{if(props.initialDraft?.files?.length)void nextTick(()=>addSlides(props.initialDraft!.files!))});
+const attachInitialDraftFiles = (files?: File[]) => {
+    if (!files?.length || attachedDraftFiles.has(files)) return;
+    attachedDraftFiles.add(files);
+    void nextTick(() => addSlides(files));
+};
+onMounted(() => attachInitialDraftFiles(props.initialDraft?.files));
+watch(
+    () => [props.open, props.initialDraft?.files] as const,
+    ([isOpen, files]) => {
+        if (isOpen) attachInitialDraftFiles(files);
+    },
+);
 const onMediaDropped = (event: DragEvent, groupKey: string | null): void => {
     const files = Array.from(event.dataTransfer?.files ?? []);
     if (!files.length || cropUploading.value || !acceptsMedia(groupKey)) return;
@@ -2314,8 +2326,10 @@ const onDialogOpenChange = (value: boolean): void => {
             :key="`${openGroupKey ?? 'shared'}-${assistantChannel?.contentType}`"
             :content="assistantContent"
             :channel="assistantChannel"
+            :allow-visuals="acceptsMedia(sharedStep ? null : openGroupKey)"
             @insert="insertAssistantText"
             @replace="writeAssistantTarget"
+            @attach="addSlides"
         />
     </DefineAssistant>
     <DefineScheduleMenu>

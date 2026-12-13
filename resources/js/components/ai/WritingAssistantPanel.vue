@@ -2,7 +2,9 @@
 import { useHttp, usePage } from '@inertiajs/vue3';
 import {
     IconArrowLeft,
+    IconCheck,
     IconLoader2,
+    IconPhoto,
     IconRefresh,
     IconSparkles,
 } from '@tabler/icons-vue';
@@ -12,6 +14,14 @@ import { computed, onBeforeUnmount, ref } from 'vue';
 import CharacterCounter from '@/components/CharacterCounter.vue';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
+import {
+    DESIGN_VIBES,
+    VISUAL_SOURCE_LABEL,
+    visualToPngFile,
+    type DesignVibe,
+    type GeneratedVisual,
+    type GeneratedVisualsResponse,
+} from '@/lib/aiVisuals';
 import { extractErrorMessage } from '@/lib/httpError';
 import {
     countPromptWords,
@@ -45,15 +55,22 @@ const REWRITE_MODES: RewriteMode[] = [
     'more_formal',
 ];
 
-const props = defineProps<{
-    content: string;
-    channel: AssistantChannel | null;
-    initialPrompt?: string;
-}>();
+const props = withDefaults(
+    defineProps<{
+        content: string;
+        channel: AssistantChannel | null;
+        initialPrompt?: string;
+        allowVisuals?: boolean;
+    }>(),
+    {
+        allowVisuals: false,
+    },
+);
 
 const emit = defineEmits<{
     insert: [text: string];
     replace: [text: string];
+    attach: [files: File[]];
 }>();
 
 const story = computed(() => props.channel?.contentType === 'instagram_story');
@@ -80,6 +97,37 @@ const canSubmitToProvider = computed(
     () => !usesChatGpt.value || chatGptConsent.value,
 );
 
+// Anti-slop ChatGPT visuals state (active only when allowVisuals is true)
+const designVibe = ref<DesignVibe>(story.value ? 'frosted_story' : 'editorial');
+const visualCount = ref<2 | 3 | 4>(3);
+const alsoSourceVisuals = ref(true);
+const visuals = ref<GeneratedVisual[]>([]);
+const selectedVisualIds = ref<string[]>([]);
+const visualsBusy = ref(false);
+const attachingVisuals = ref(false);
+const visualError = ref('');
+
+type LintIssue = {
+    severity: 'warn' | 'info';
+    code: string;
+    message: string;
+    match?: string;
+};
+type LintResult = {
+    score: number;
+    issues: LintIssue[];
+    summary: string;
+    brand_profile_loaded: boolean;
+};
+const lintResult = ref<LintResult | null>(null);
+const lintBusy = ref(false);
+const showDiff = ref(false);
+
+const selectedVisuals = computed(() =>
+    visuals.value.filter((item) => selectedVisualIds.value.includes(item.id)),
+);
+const selectedVisualCount = computed(() => selectedVisuals.value.length);
+
 const http = useHttp({
     mode: '',
     prompt: '',
@@ -91,8 +139,27 @@ const http = useHttp({
     chatgpt_consent: false,
 });
 
+const visualsHttp = useHttp({
+    prompt: '',
+    caption: '',
+    vibe: 'editorial' as DesignVibe,
+    aspect_ratio: null as string | null,
+    count: 3,
+    platform: null as string | null,
+    content_type: null as string | null,
+    chatgpt_consent: false,
+});
+
+const lintHttp = useHttp({
+    content: '',
+    platform: null as string | null,
+    limit: null as number | null,
+});
+
 onBeforeUnmount(() => {
     http.cancel();
+    visualsHttp.cancel();
+    lintHttp.cancel();
 });
 
 const spinnerLabel = computed(() =>
@@ -112,6 +179,71 @@ const canGenerate = computed(
         !promptTooShort.value &&
         !promptTooLong.value,
 );
+
+const defaultAspectRatio = computed(() => {
+    if (story.value) return '9:16';
+    if (props.channel?.platform?.includes('instagram')) return '4:5';
+    return '4:5';
+});
+
+const toggleVisual = (id: string): void => {
+    if (selectedVisualIds.value.includes(id)) {
+        selectedVisualIds.value = selectedVisualIds.value.filter(
+            (item) => item !== id,
+        );
+    } else {
+        selectedVisualIds.value = [...selectedVisualIds.value, id];
+    }
+};
+
+const generateVisuals = async (captionOverride?: string): Promise<void> => {
+    if (!props.allowVisuals || visualsBusy.value || !canSubmitToProvider.value) {
+        return;
+    }
+
+    const activeCaption = (
+        captionOverride ??
+        suggestion.value ??
+        props.content ??
+        ''
+    ).trim();
+    const activePrompt = (lastPrompt.value || prompt.value).trim();
+    if (!activePrompt && !activeCaption) {
+        return;
+    }
+
+    visualsBusy.value = true;
+    visualError.value = '';
+
+    visualsHttp.prompt = activePrompt;
+    visualsHttp.caption = activeCaption;
+    visualsHttp.vibe = designVibe.value;
+    visualsHttp.aspect_ratio = defaultAspectRatio.value;
+    visualsHttp.count = visualCount.value;
+    visualsHttp.platform = props.channel?.platform ?? null;
+    visualsHttp.content_type = props.channel?.contentType ?? null;
+    visualsHttp.chatgpt_consent = usesChatGpt.value && chatGptConsent.value;
+
+    try {
+        const result = (await visualsHttp.post('/posts/ai/visuals')) as
+            | GeneratedVisualsResponse
+            | undefined;
+        if (!result || !Array.isArray(result.images)) {
+            visualError.value =
+                Object.values(visualsHttp.errors)[0] ??
+                'Could not generate visuals right now.';
+            return;
+        }
+        visuals.value = result.images;
+        selectedVisualIds.value = result.images.map((item) => item.id);
+    } catch (exception) {
+        visualError.value =
+            extractErrorMessage(exception) ??
+            'Could not generate visuals right now.';
+    } finally {
+        visualsBusy.value = false;
+    }
+};
 
 const request = async (
     payload: {
@@ -147,13 +279,44 @@ const request = async (
         copied.value = false;
         suggestion.value = result.content;
         suggestionAction.value = action;
+        showDiff.value = false;
         screen.value = 'suggestion';
+
+        void runLint(result.content);
+
+        if (props.allowVisuals && alsoSourceVisuals.value) {
+            void generateVisuals(result.content);
+        }
     } catch (exception) {
         error.value =
             extractErrorMessage(exception) ??
             trans('posts.composer.assistant_error');
     } finally {
         busy.value = false;
+    }
+};
+
+const runLint = async (text: string): Promise<void> => {
+    const trimmed = text.trim();
+    if (!trimmed) {
+        lintResult.value = null;
+        return;
+    }
+    lintBusy.value = true;
+    lintHttp.content = trimmed;
+    lintHttp.platform = props.channel?.platform ?? null;
+    lintHttp.limit = props.channel?.limit ?? null;
+    try {
+        const res = (await lintHttp.post('/posts/ai/lint')) as
+            | LintResult
+            | undefined;
+        if (res && typeof res.score === 'number') {
+            lintResult.value = res;
+        }
+    } catch {
+        // Non-blocking quality linter
+    } finally {
+        lintBusy.value = false;
     }
 };
 
@@ -185,6 +348,7 @@ const rewrite = (mode: RewriteMode): void => {
 
 const back = (): void => {
     error.value = '';
+    visualError.value = '';
     screen.value = props.initialPrompt || story.value ? 'prompt' : 'actions';
 };
 
@@ -196,7 +360,46 @@ const copyPlan = async () => {
         error.value = 'Select the frame plan and copy it manually.';
     }
 };
-const accept = (): void => {
+
+const convertSelectedVisuals = async (): Promise<File[]> => {
+    if (!props.allowVisuals || selectedVisuals.value.length === 0) {
+        return [];
+    }
+    attachingVisuals.value = true;
+    visualError.value = '';
+    try {
+        return await Promise.all(
+            selectedVisuals.value.map((item, idx) =>
+                visualToPngFile(item, idx),
+            ),
+        );
+    } catch {
+        visualError.value = 'Could not prepare selected images for attachment.';
+        return [];
+    } finally {
+        attachingVisuals.value = false;
+    }
+};
+
+const attachOnly = async (): Promise<void> => {
+    if (attachingVisuals.value || selectedVisualCount.value === 0) return;
+    const files = await convertSelectedVisuals();
+    if (files.length > 0) {
+        emit('attach', files);
+    }
+};
+
+const accept = async (): Promise<void> => {
+    if (attachingVisuals.value) return;
+
+    if (props.allowVisuals && selectedVisualCount.value > 0) {
+        const files = await convertSelectedVisuals();
+        if (files.length === 0) {
+            return;
+        }
+        emit('attach', files);
+    }
+
     if (props.initialPrompt) {
         emit('insert', suggestion.value);
         return;
@@ -207,6 +410,8 @@ const accept = (): void => {
         emit('replace', suggestion.value);
     }
     suggestion.value = '';
+    visuals.value = [];
+    selectedVisualIds.value = [];
     screen.value = props.initialPrompt || story.value ? 'prompt' : 'actions';
 };
 </script>
@@ -226,7 +431,7 @@ const accept = (): void => {
                 v-model="chatGptConsent"
                 type="checkbox"
                 class="mt-1"
-                :disabled="busy"
+                :disabled="busy || visualsBusy"
             />
             <span>{{ $t('posts.composer.assistant_chatgpt_consent') }}</span>
         </label>
@@ -332,6 +537,65 @@ const accept = (): void => {
                     }}
                 </p>
             </div>
+
+            <div
+                v-if="allowVisuals"
+                class="space-y-2.5 rounded-lg border border-border/70 bg-background/60 p-3"
+                data-testid="writing-assistant-visual-controls"
+            >
+                <div class="flex items-center justify-between gap-2">
+                    <label
+                        class="flex cursor-pointer items-center gap-2 text-xs font-medium text-foreground"
+                    >
+                        <input
+                            v-model="alsoSourceVisuals"
+                            type="checkbox"
+                            class="rounded border-border"
+                            :disabled="busy || visualsBusy"
+                        />
+                        Also source ChatGPT visuals
+                    </label>
+                    <div
+                        class="inline-flex rounded-md border border-border bg-background p-0.5"
+                    >
+                        <button
+                            v-for="n in [2, 3, 4] as const"
+                            :key="n"
+                            type="button"
+                            class="rounded px-2 py-0.5 text-[11px] font-medium transition"
+                            :class="
+                                visualCount === n
+                                    ? 'bg-primary text-primary-foreground'
+                                    : 'text-muted-foreground hover:text-foreground'
+                            "
+                            :disabled="busy || visualsBusy"
+                            @click="visualCount = n"
+                        >
+                            {{ n }}
+                        </button>
+                    </div>
+                </div>
+
+                <div class="flex flex-wrap gap-1.5">
+                    <button
+                        v-for="vibe in DESIGN_VIBES"
+                        :key="vibe.value"
+                        type="button"
+                        class="rounded-md border px-2 py-1 text-xs font-medium transition"
+                        :class="
+                            designVibe === vibe.value
+                                ? 'border-primary bg-primary text-primary-foreground'
+                                : 'border-border bg-background text-muted-foreground hover:text-foreground'
+                        "
+                        :title="vibe.hint"
+                        :disabled="busy || visualsBusy"
+                        @click="designVibe = vibe.value"
+                    >
+                        {{ vibe.label }}
+                    </button>
+                </div>
+            </div>
+
             <Button
                 type="button"
                 class="self-start"
@@ -353,27 +617,245 @@ const accept = (): void => {
 
         <template v-else>
             <div class="space-y-3">
-                <h4 class="text-sm font-medium">
-                    {{
-                        story
-                            ? 'Story frames'
-                            : $t('posts.composer.assistant_suggestion')
-                    }}
-                </h4>
+                <div class="flex items-center justify-between gap-2">
+                    <h4 class="text-sm font-medium">
+                        {{
+                            story
+                                ? 'Story frames'
+                                : $t('posts.composer.assistant_suggestion')
+                        }}
+                    </h4>
+                    <button
+                        v-if="hasContent"
+                        type="button"
+                        class="text-xs font-medium text-primary hover:underline"
+                        data-testid="writing-assistant-toggle-diff"
+                        @click="showDiff = !showDiff"
+                    >
+                        {{ showDiff ? 'Hide diff' : 'Compare diff' }}
+                    </button>
+                </div>
+                <div
+                    v-if="showDiff && hasContent"
+                    class="grid gap-2 rounded-md border bg-background p-3 text-xs"
+                    data-testid="writing-assistant-diff"
+                >
+                    <div>
+                        <span
+                            class="mb-1 block font-semibold text-muted-foreground"
+                        >
+                            Original
+                        </span>
+                        <p
+                            class="rounded bg-destructive/10 p-2 whitespace-pre-wrap text-foreground/80 line-through"
+                        >
+                            {{ content }}
+                        </p>
+                    </div>
+                    <div>
+                        <span
+                            class="mb-1 block font-semibold text-emerald-700 dark:text-emerald-400"
+                        >
+                            Suggested
+                        </span>
+                        <p
+                            class="rounded bg-emerald-500/10 p-2 whitespace-pre-wrap text-foreground"
+                        >
+                            {{ suggestion }}
+                        </p>
+                    </div>
+                </div>
                 <p
+                    v-else
                     class="rounded-md border bg-background p-3 text-sm whitespace-pre-wrap"
                     data-testid="writing-assistant-suggestion"
                 >
                     {{ suggestion }}
                 </p>
+
+                <div
+                    v-if="lintBusy || lintResult"
+                    class="space-y-2 rounded-lg border border-border/70 bg-background/60 p-3 text-xs"
+                    data-testid="writing-assistant-linter"
+                >
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="font-medium text-foreground">
+                            Voice &amp; evidence check
+                        </span>
+                        <span
+                            v-if="lintBusy"
+                            class="text-muted-foreground"
+                        >
+                            Checking…
+                        </span>
+                        <span
+                            v-else-if="lintResult"
+                            class="rounded-full px-2 py-0.5 text-[11px] font-semibold"
+                            :class="
+                                lintResult.score >= 85
+                                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                    : lintResult.score >= 65
+                                      ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                      : 'bg-destructive/15 text-destructive'
+                            "
+                        >
+                            Score {{ lintResult.score }}/100
+                        </span>
+                    </div>
+                    <p v-if="lintResult" class="text-muted-foreground">
+                        {{ lintResult.summary }}
+                    </p>
+                    <ul
+                        v-if="lintResult && lintResult.issues.length > 0"
+                        class="space-y-1"
+                    >
+                        <li
+                            v-for="(issue, idx) in lintResult.issues"
+                            :key="idx"
+                            class="flex items-start gap-1.5"
+                        >
+                            <span
+                                class="mt-0.5 shrink-0 rounded px-1 py-0.2 text-[10px] font-semibold uppercase"
+                                :class="
+                                    issue.severity === 'warn'
+                                        ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
+                                        : 'bg-muted text-muted-foreground'
+                                "
+                            >
+                                {{ issue.severity }}
+                            </span>
+                            <span class="text-foreground/90">
+                                {{ issue.message }}
+                            </span>
+                        </li>
+                    </ul>
+                </div>
             </div>
+
+            <div
+                v-if="allowVisuals"
+                class="space-y-2.5 rounded-lg border border-border/70 bg-background/60 p-3"
+                data-testid="writing-assistant-visuals"
+            >
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex items-center gap-1.5 text-xs font-medium">
+                        <IconPhoto class="size-3.5 text-muted-foreground" />
+                        <span>Design visuals</span>
+                        <span
+                            v-if="visuals.length"
+                            class="text-muted-foreground"
+                        >
+                            ({{ selectedVisualCount }}/{{ visuals.length }})
+                        </span>
+                    </div>
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        class="h-7 px-2 text-xs"
+                        :disabled="visualsBusy || !canSubmitToProvider"
+                        @click="generateVisuals(suggestion)"
+                    >
+                        <IconLoader2
+                            v-if="visualsBusy"
+                            class="size-3.5 animate-spin"
+                        />
+                        <IconRefresh v-else class="size-3.5" />
+                        {{ visuals.length ? 'Regenerate' : 'Generate visuals' }}
+                    </Button>
+                </div>
+
+                <div class="flex flex-wrap gap-1">
+                    <button
+                        v-for="vibe in DESIGN_VIBES"
+                        :key="vibe.value"
+                        type="button"
+                        class="rounded border px-2 py-0.5 text-[11px] font-medium transition"
+                        :class="
+                            designVibe === vibe.value
+                                ? 'border-primary bg-primary text-primary-foreground'
+                                : 'border-border bg-background text-muted-foreground hover:text-foreground'
+                        "
+                        :disabled="visualsBusy"
+                        @click="designVibe = vibe.value"
+                    >
+                        {{ vibe.label }}
+                    </button>
+                </div>
+
+                <p
+                    v-if="visualError"
+                    class="rounded bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive"
+                >
+                    {{ visualError }}
+                </p>
+
+                <div
+                    v-if="visualsBusy && visuals.length === 0"
+                    class="grid grid-cols-2 gap-2"
+                >
+                    <div
+                        v-for="n in visualCount"
+                        :key="n"
+                        class="aspect-[4/5] animate-pulse rounded-md border border-border bg-muted"
+                    />
+                </div>
+
+                <div
+                    v-else-if="visuals.length > 0"
+                    class="grid grid-cols-2 gap-2"
+                >
+                    <button
+                        v-for="item in visuals"
+                        :key="item.id"
+                        type="button"
+                        class="group relative overflow-hidden rounded-md border text-left transition"
+                        :class="
+                            selectedVisualIds.includes(item.id)
+                                ? 'border-primary ring-2 ring-primary/30'
+                                : 'border-border opacity-65 hover:opacity-100'
+                        "
+                        @click="toggleVisual(item.id)"
+                    >
+                        <img
+                            :src="item.image_data_uri"
+                            :alt="item.title"
+                            class="aspect-[4/5] w-full bg-muted object-cover"
+                        />
+                        <span
+                            class="absolute top-1.5 left-1.5 flex size-5 items-center justify-center rounded-full shadow-sm"
+                            :class="
+                                selectedVisualIds.includes(item.id)
+                                    ? 'bg-primary text-primary-foreground'
+                                    : 'bg-background/90 text-muted-foreground'
+                            "
+                        >
+                            <IconCheck
+                                v-if="selectedVisualIds.includes(item.id)"
+                                class="size-3.5"
+                            />
+                        </span>
+                        <span
+                            class="absolute top-1.5 right-1.5 rounded-full bg-background/90 px-1.5 py-0.5 text-[10px] font-medium text-foreground shadow-sm"
+                        >
+                            {{ VISUAL_SOURCE_LABEL[item.image_source] }}
+                        </span>
+                        <div
+                            class="truncate border-t border-border/60 bg-background/95 px-2 py-1 text-[11px] font-medium text-foreground"
+                        >
+                            {{ item.title }}
+                        </div>
+                    </button>
+                </div>
+            </div>
+
             <div class="flex flex-wrap items-center justify-end gap-2">
                 <Button
                     type="button"
                     variant="ghost"
                     class="mr-auto"
                     data-testid="writing-assistant-back"
-                    :disabled="busy"
+                    :disabled="busy || attachingVisuals"
                     @click="back"
                 >
                     <IconArrowLeft class="size-4" />
@@ -384,7 +866,7 @@ const accept = (): void => {
                     type="button"
                     variant="outline"
                     data-testid="writing-assistant-regenerate"
-                    :disabled="busy || !canSubmitToProvider"
+                    :disabled="busy || attachingVisuals || !canSubmitToProvider"
                     @click="regenerate"
                 >
                     <IconLoader2 v-if="busy" class="size-4 animate-spin" />
@@ -392,9 +874,24 @@ const accept = (): void => {
                     {{ $t('posts.composer.assistant_regenerate') }}
                 </Button>
                 <Button
+                    v-if="allowVisuals && selectedVisualCount > 0"
+                    type="button"
+                    variant="outline"
+                    data-testid="writing-assistant-attach-only"
+                    :disabled="busy || attachingVisuals"
+                    @click="attachOnly"
+                >
+                    <IconLoader2
+                        v-if="attachingVisuals"
+                        class="size-4 animate-spin"
+                    />
+                    Attach {{ selectedVisualCount }}
+                    {{ selectedVisualCount === 1 ? 'image' : 'images' }}
+                </Button>
+                <Button
                     v-if="story"
                     type="button"
-                    :disabled="busy"
+                    :disabled="busy || attachingVisuals"
                     @click="copyPlan"
                     >{{ copied ? 'Copied' : 'Copy frame plan' }}</Button
                 >
@@ -402,23 +899,37 @@ const accept = (): void => {
                     v-else-if="suggestionAction === 'insert'"
                     type="button"
                     data-testid="writing-assistant-insert"
-                    :disabled="busy"
+                    :disabled="busy || attachingVisuals"
                     @click="accept"
                 >
+                    <IconLoader2
+                        v-if="attachingVisuals"
+                        class="size-4 animate-spin"
+                    />
                     {{
                         initialPrompt
                             ? 'Open in composer'
-                            : $t('posts.composer.assistant_insert')
+                            : allowVisuals && selectedVisualCount > 0
+                              ? `Insert + ${selectedVisualCount} ${selectedVisualCount === 1 ? 'image' : 'images'}`
+                              : $t('posts.composer.assistant_insert')
                     }}
                 </Button>
                 <Button
                     v-else
                     type="button"
                     data-testid="writing-assistant-replace"
-                    :disabled="busy"
+                    :disabled="busy || attachingVisuals"
                     @click="accept"
                 >
-                    {{ $t('posts.composer.assistant_replace') }}
+                    <IconLoader2
+                        v-if="attachingVisuals"
+                        class="size-4 animate-spin"
+                    />
+                    {{
+                        allowVisuals && selectedVisualCount > 0
+                            ? `Replace + ${selectedVisualCount} ${selectedVisualCount === 1 ? 'image' : 'images'}`
+                            : $t('posts.composer.assistant_replace')
+                    }}
                 </Button>
             </div>
         </template>

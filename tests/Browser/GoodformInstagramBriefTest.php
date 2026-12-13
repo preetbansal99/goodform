@@ -20,6 +20,9 @@ test('opening the Instagram experiment keeps its source in Brain Studio', functi
     AnalyticsPublicationDailySnapshot::factory()->create(['publication_id' => $post->id, 'views_count' => 127]);
     $this->actingAs($member);
     visit(route('app.goodform'))->assertSee('Three campus library tips')
-        ->click('Prepare a brief from this post')->assertSee('Evidence for this experiment')
-        ->assertSee('Three campus library tips')->assertNoJavaScriptErrors();
+        ->click('Prepare a brief from this post')
+        ->assertSee('Post to study')
+        ->assertValue('select:has(option[value="'.$post->id.'"])', $post->id)
+        ->assertDontSee('NaN')
+        ->assertNoJavaScriptErrors();
 });

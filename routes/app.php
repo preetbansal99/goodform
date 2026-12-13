@@ -23,6 +23,7 @@ use App\Http\Controllers\App\GoodformAudienceController;
 use App\Http\Controllers\Api\Goodform\AnalyticsDiagnosticsController as GoodformAnalyticsDiagnosticsController;
 use App\Http\Controllers\Api\Goodform\BrandProfileExtractController as GoodformBrandProfileExtractController;
 use App\Http\Controllers\Api\Goodform\CarouselController as GoodformCarouselController;
+use App\Http\Controllers\Api\Goodform\CarouselTemplateController as GoodformCarouselTemplateController;
 use App\Http\Controllers\Api\Goodform\RecipeController as GoodformRecipeController;
 use App\Http\Controllers\App\GoodformBrainController;
 use App\Http\Controllers\App\GoodformBrandProfileController;
@@ -52,6 +53,8 @@ use App\Http\Controllers\App\MediaImportController;
 use App\Http\Controllers\App\MediaUploadController;
 use App\Http\Controllers\App\PinterestBoardController;
 use App\Http\Controllers\App\PostAiAssistantController;
+use App\Http\Controllers\App\PostAiLintController;
+use App\Http\Controllers\App\PostAiVisualsController;
 use App\Http\Controllers\App\PostApprovalController;
 use App\Http\Controllers\App\PostController;
 use App\Http\Controllers\App\PostGroupController;
@@ -259,6 +262,11 @@ Route::middleware(['auth', EnsureAccountReady::class, EnsureHasWorkspace::class]
     Route::prefix('workspace/tools')->name('goodform.tools.')->middleware('throttle:60,1')->group(function (): void {
         Route::get('outline/{post}', [GoodformStudioController::class, 'outline'])->whereUuid('post')->name('outline');
         Route::post('carousel', [GoodformCarouselController::class, 'generate'])->name('carousel');
+        Route::post('carousel/images', [GoodformCarouselController::class, 'generateImages'])->name('carousel.images');
+        Route::get('carousel-templates', [GoodformCarouselTemplateController::class, 'index'])->name('carousel-templates.index');
+        Route::post('carousel-templates', [GoodformCarouselTemplateController::class, 'store'])->name('carousel-templates.store');
+        Route::get('carousel-templates/{template}/image', [GoodformCarouselTemplateController::class, 'image'])->whereUuid('template')->name('carousel-templates.image');
+        Route::delete('carousel-templates/{template}', [GoodformCarouselTemplateController::class, 'destroy'])->whereUuid('template')->name('carousel-templates.destroy');
         Route::post('brand', [GoodformBrandProfileExtractController::class, 'store'])->name('brand');
         Route::post('competitors', [GoodformAnalyticsDiagnosticsController::class, 'storeCompetitor'])->name('competitor');
         Route::post('recipes', [GoodformRecipeController::class, 'store'])->name('recipe');
@@ -367,6 +375,12 @@ Route::middleware(['auth', EnsureAccountReady::class, EnsureHasWorkspace::class]
     Route::post('posts/ai/assist', PostAiAssistantController::class)
         ->middleware('throttle:10,1')
         ->name('app.posts.ai.assist');
+    Route::post('posts/ai/visuals', PostAiVisualsController::class)
+        ->middleware('throttle:10,1')
+        ->name('app.posts.ai.visuals');
+    Route::post('posts/ai/lint', PostAiLintController::class)
+        ->middleware('throttle:20,1')
+        ->name('app.posts.ai.lint');
     Route::post('posts/ai/alt-text', MediaAltTextController::class)
         ->middleware('throttle:10,1')
         ->name('app.posts.ai.alt-text');

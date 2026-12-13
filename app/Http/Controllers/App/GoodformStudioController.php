@@ -94,8 +94,27 @@ class GoodformStudioController extends Controller
                 'messages' => $c->messages->reverse()->values()->map->only(['id', 'direction', 'body'])->all(),
             ])->all();
 
+        $rules = \App\Models\DmAutomationRule::query()
+            ->where('workspace_id', $workspace->id)
+            ->latest()
+            ->get()
+            ->map(static fn (\App\Models\DmAutomationRule $r): array => [
+                'id' => $r->id,
+                'name' => $r->name,
+                'platform' => $r->platform,
+                'trigger_event' => $r->trigger_event,
+                'keywords' => $r->keywords ?? [],
+                'reply_template' => $r->reply_template,
+                'hourly_cap' => (int) $r->hourly_cap,
+                'approval_mode' => $r->approval_mode ?? \App\Models\DmAutomationRule::APPROVAL_PER_DM,
+                'approved_at' => $r->approved_at?->toIso8601String(),
+                'rule_digest' => $r->ruleDigest(),
+                'active' => (bool) $r->active,
+            ])->all();
+
         return Inertia::render('goodform/Inbox', [
             'conversations' => $conversations,
+            'rules' => $rules,
         ]);
     }
 

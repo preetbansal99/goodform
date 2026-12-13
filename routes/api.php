@@ -21,6 +21,7 @@ use App\Http\Controllers\Api\Goodform\BrainController as GoodformBrainController
 use App\Http\Controllers\Api\Goodform\BrandProfileController as GoodformBrandProfileController;
 use App\Http\Controllers\Api\Goodform\BrandProfileExtractController as GoodformBrandProfileExtractController;
 use App\Http\Controllers\Api\Goodform\CarouselController as GoodformCarouselController;
+use App\Http\Controllers\Api\Goodform\CarouselTemplateController as GoodformCarouselTemplateController;
 use App\Http\Controllers\Api\Goodform\CreatorToolsController as GoodformCreatorToolsController;
 use App\Http\Controllers\Api\Goodform\ExternalReviewController as GoodformExternalReviewController;
 use App\Http\Controllers\Api\Goodform\InboxController as GoodformInboxController;
@@ -242,6 +243,7 @@ Route::middleware(['auth:api', 'workspace.token', 'throttle:api'])->group(functi
         // M4: Unified Social Inbox & Comment-to-DM Automation
         Route::get('/inbox', [GoodformInboxController::class, 'index'])->name('inbox.index');
         Route::post('/inbox/dm-rules', [GoodformInboxController::class, 'storeRule'])->name('inbox.dm-rules.store');
+        Route::put('/inbox/rules/{rule}/approval', [GoodformInboxController::class, 'updateRuleApproval'])->whereUuid('rule')->name('inbox.dm-rules.approval');
         Route::post('/inbox/evaluate-inbound', [GoodformInboxController::class, 'evaluateInbound'])->name('inbox.evaluate-inbound');
         Route::post('/inbox/conversations/{conversation}/reply', [GoodformInboxController::class, 'sendReply'])->whereUuid('conversation')->name('inbox.conversations.reply');
 
@@ -250,8 +252,13 @@ Route::middleware(['auth:api', 'workspace.token', 'throttle:api'])->group(functi
 
         // M6: Native Brand-Kit Carousel & LinkedIn PDF Deck Generator
         Route::post('/carousels/generate', [GoodformCarouselController::class, 'generate'])->name('carousels.generate');
+        Route::post('/carousels/images', [GoodformCarouselController::class, 'generateImages'])->name('carousels.images');
         Route::post('/carousels/render-html', [GoodformCarouselController::class, 'renderHtml'])->name('carousels.render-html');
         Route::post('/carousels/export-pdf', [GoodformCarouselController::class, 'exportPdf'])->name('carousels.export-pdf');
+        Route::get('/carousel-templates', [GoodformCarouselTemplateController::class, 'index'])->name('carousel-templates.index');
+        Route::post('/carousel-templates', [GoodformCarouselTemplateController::class, 'store'])->name('carousel-templates.store');
+        Route::get('/carousel-templates/{template}/image', [GoodformCarouselTemplateController::class, 'image'])->whereUuid('template')->name('carousel-templates.image');
+        Route::delete('/carousel-templates/{template}', [GoodformCarouselTemplateController::class, 'destroy'])->whereUuid('template')->name('carousel-templates.destroy');
 
         // M7: 2026 Platform-Native Publishing Parity & Instagram 3:4 Grid
         Route::post('/platform-options/validate', [GoodformPlatformOptionsController::class, 'validateOptions'])->name('platform-options.validate');

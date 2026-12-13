@@ -11,6 +11,15 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import { jsonHeaders } from '@/composables/useAgentNative';
+import { openPostComposer } from '@/composables/useGlobalPostComposer';
+import {
+    DESIGN_VIBES,
+    VISUAL_SOURCE_LABEL,
+    visualToPngFile,
+    type DesignVibe,
+    type GeneratedVisual,
+    type GeneratedVisualsResponse,
+} from '@/lib/aiVisuals';
 import { index as schedule } from '@/routes/app/posts';
 import { edit as settings } from '@/routes/app/profile';
 import { index as brain } from '@/routes/goodform/brain';
@@ -29,11 +38,12 @@ import {
     IconLayoutSidebar,
     IconLayoutSidebarLeftCollapse,
     IconPencilPlus,
+    IconLoader2,
     IconPhoto,
     IconRotate2,
 } from '@tabler/icons-vue';
 import { useClipboard } from '@vueuse/core';
-import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 
 type Slide = { number: number; url: string; text: string | null };
 type Turn = {
@@ -228,6 +238,106 @@ async function undoEdit(turn: Turn) {
         busy.value = false;
     }
 }
+type TurnVisualState = {
+    vibe: DesignVibe;
+    loading: boolean;
+    converting: boolean;
+    error: string;
+    images: GeneratedVisual[];
+    selectedIds: string[];
+};
+
+const turnVisuals = reactive<Record<string, TurnVisualState>>({});
+
+function getTurnVisualState(requestId: string): TurnVisualState {
+    if (!turnVisuals[requestId]) {
+        turnVisuals[requestId] = {
+            vibe: 'editorial',
+            loading: false,
+            converting: false,
+            error: '',
+            images: [],
+            selectedIds: [],
+        };
+    }
+    return turnVisuals[requestId];
+}
+
+async function generateTurnVisuals(turn: Turn): Promise<void> {
+    const state = getTurnVisualState(turn.request_id);
+    if (state.loading || !turn.assistant.trim()) return;
+    state.loading = true;
+    state.error = '';
+    try {
+        const response = await fetch('/posts/ai/visuals', {
+            method: 'POST',
+            headers: jsonHeaders(),
+            body: JSON.stringify({
+                caption: turn.assistant,
+                prompt: turn.user,
+                vibe: state.vibe,
+                aspect_ratio: '4:5',
+                count: 3,
+                chatgpt_consent: true,
+            }),
+        });
+        const data = (await response.json()) as Partial<GeneratedVisualsResponse> & {
+            message?: string;
+        };
+        if (!response.ok || !Array.isArray(data.images)) {
+            throw Error(data.message || 'Could not generate visuals right now.');
+        }
+        state.images = data.images;
+        state.selectedIds = data.images.map((item) => item.id);
+    } catch (e) {
+        state.error =
+            e instanceof Error ? e.message : 'Could not generate visuals right now.';
+    } finally {
+        state.loading = false;
+    }
+}
+
+function toggleTurnVisual(requestId: string, visualId: string): void {
+    const state = getTurnVisualState(requestId);
+    if (state.selectedIds.includes(visualId)) {
+        state.selectedIds = state.selectedIds.filter((id) => id !== visualId);
+    } else {
+        state.selectedIds = [...state.selectedIds, visualId];
+    }
+}
+
+async function openTurnInComposerWithImages(turn: Turn): Promise<void> {
+    const state = getTurnVisualState(turn.request_id);
+    const selected = state.images.filter((item) =>
+        state.selectedIds.includes(item.id),
+    );
+    if (!selected.length || state.converting) return;
+    state.converting = true;
+    state.error = '';
+    try {
+        const files = await Promise.all(
+            selected.map((item, idx) => visualToPngFile(item, idx)),
+        );
+        openPostComposer({
+            socialAccountIds: channel.value ? [channel.value] : [],
+            draft: {
+                content: turn.assistant,
+                media: [],
+                scheduled_at: null,
+                label_ids: [],
+                files,
+            },
+        });
+    } catch (e) {
+        state.error =
+            e instanceof Error
+                ? e.message
+                : 'Could not prepare images for composer.';
+    } finally {
+        state.converting = false;
+    }
+}
+
 function keydown(event: KeyboardEvent) {
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
         event.preventDefault();
@@ -457,6 +567,99 @@ function keydown(event: KeyboardEvent) {
                                     >
                                         <IconRotate2 class="size-4" />Undo edit
                                     </button>
+                                    <div
+                                        v-if="!readOnly && turn.assistant.trim()"
+                                        class="ms-1 inline-flex items-center gap-1 rounded-md border border-border/70 bg-muted/40 p-0.5"
+                                    >
+                                        <select
+                                            v-model="getTurnVisualState(turn.request_id).vibe"
+                                            :disabled="getTurnVisualState(turn.request_id).loading"
+                                            aria-label="Design vibe"
+                                            class="h-6 rounded bg-transparent px-1.5 text-xs text-foreground outline-none"
+                                        >
+                                            <option
+                                                v-for="v in DESIGN_VIBES"
+                                                :key="v.value"
+                                                :value="v.value"
+                                            >
+                                                {{ v.label }}
+                                            </option>
+                                        </select>
+                                        <button
+                                            type="button"
+                                            :disabled="getTurnVisualState(turn.request_id).loading"
+                                            class="inline-flex h-6 items-center gap-1 rounded bg-background px-2 text-xs font-medium hover:bg-muted disabled:opacity-50"
+                                            @click="generateTurnVisuals(turn)"
+                                        >
+                                            <IconLoader2
+                                                v-if="getTurnVisualState(turn.request_id).loading"
+                                                class="size-3.5 animate-spin"
+                                            />
+                                            <IconPhoto v-else class="size-3.5" />
+                                            {{ getTurnVisualState(turn.request_id).images.length ? 'Regenerate' : 'Visuals' }}
+                                        </button>
+                                    </div>
+                                </div>
+                                <div
+                                    v-if="
+                                        getTurnVisualState(turn.request_id).error ||
+                                        getTurnVisualState(turn.request_id).images.length
+                                    "
+                                    class="mt-2 rounded-xl border border-border/70 bg-muted/25 p-3"
+                                >
+                                    <p
+                                        v-if="getTurnVisualState(turn.request_id).error"
+                                        class="mb-2 text-xs text-destructive"
+                                    >
+                                        {{ getTurnVisualState(turn.request_id).error }}
+                                    </p>
+                                    <template v-if="getTurnVisualState(turn.request_id).images.length">
+                                        <div class="grid grid-cols-3 gap-2">
+                                            <button
+                                                v-for="img in getTurnVisualState(turn.request_id).images"
+                                                :key="img.id"
+                                                type="button"
+                                                class="group relative overflow-hidden rounded-lg border text-left transition"
+                                                :class="
+                                                    getTurnVisualState(turn.request_id).selectedIds.includes(img.id)
+                                                        ? 'border-foreground ring-2 ring-foreground/20'
+                                                        : 'border-border opacity-60 hover:opacity-100'
+                                                "
+                                                @click="toggleTurnVisual(turn.request_id, img.id)"
+                                            >
+                                                <img
+                                                    :src="img.image_data_uri"
+                                                    :alt="img.title"
+                                                    class="aspect-[4/5] w-full bg-muted object-cover"
+                                                />
+                                                <span
+                                                    class="absolute top-1.5 right-1.5 rounded-full bg-background/90 px-1.5 py-0.5 text-[10px] font-medium"
+                                                >
+                                                    {{ VISUAL_SOURCE_LABEL[img.image_source] }}
+                                                </span>
+                                                <div class="truncate bg-background/95 px-2 py-1 text-[11px] font-medium">
+                                                    {{ img.title }}
+                                                </div>
+                                            </button>
+                                        </div>
+                                        <div class="mt-2.5 flex items-center justify-between gap-2">
+                                            <span class="text-xs text-muted-foreground">
+                                                {{ getTurnVisualState(turn.request_id).selectedIds.length }} /
+                                                {{ getTurnVisualState(turn.request_id).images.length }} selected
+                                            </span>
+                                            <button
+                                                type="button"
+                                                :disabled="
+                                                    !getTurnVisualState(turn.request_id).selectedIds.length ||
+                                                    getTurnVisualState(turn.request_id).converting
+                                                "
+                                                class="inline-flex items-center gap-1.5 rounded-full bg-foreground px-3 py-1.5 text-xs font-medium text-background transition-opacity disabled:opacity-40"
+                                                @click="openTurnInComposerWithImages(turn)"
+                                            >
+                                                {{ getTurnVisualState(turn.request_id).converting ? 'Preparing…' : 'Open in composer with images' }}
+                                            </button>
+                                        </div>
+                                    </template>
                                 </div>
                             </div>
                         </article>

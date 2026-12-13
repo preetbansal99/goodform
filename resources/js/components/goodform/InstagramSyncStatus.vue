@@ -175,14 +175,15 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-    <div class="flex flex-wrap items-center justify-between gap-3 text-sm">
-        <div role="status">
-            <p>{{ statusText }}</p>
+    <div class="flex flex-wrap items-center gap-3 text-sm">
+        <div role="status" class="text-start sm:text-end">
+            <p v-if="current.status !== 'fresh'">{{ statusText }}</p>
             <p v-if="syncError" class="text-xs text-muted-foreground">
                 {{ syncError }}
             </p>
             <p class="text-xs text-muted-foreground">
-                Last successful Story check · {{ checkedAt }}
+                {{ current.last_checked_at ? 'Stories checked ' : ''
+                }}{{ checkedAt }}
             </p>
             <p
                 v-if="storyError"
@@ -202,7 +203,7 @@ onBeforeUnmount(() => {
             :disabled="pending"
             @click="checkNow"
         >
-            Check Instagram now
+            Refresh Instagram
         </Button>
     </div>
 </template>

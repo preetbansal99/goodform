@@ -64,24 +64,33 @@ final class PublicTrendDesk
     }
 
     /**
-     * @return array{checked_at: string|null, sources: list<array<string, mixed>>}
+     * @return array{checked_at: string|null, fetched_at: string|null, health_status: 'fresh'|'stale_fallback'|'degraded', sources: list<array<string, mixed>>}
      */
     public function snapshot(): array
     {
         $cached = Cache::get(self::CACHE, []);
         $now = now()->getTimestamp();
         $sources = [];
+        $hasFresh = false;
+        $hasStale = false;
 
         foreach (TrendSource::cases() as $source) {
             $supported = $source->isConfigured();
             $state = $this->sourceState($cached, $source, $now);
+            $status = $supported ? $this->status($state, $now) : 'not_configured';
+
+            if (in_array($status, ['included', 'partial'], true)) {
+                $hasFresh = true;
+            } elseif ($status === 'stale') {
+                $hasStale = true;
+            }
 
             $sources[] = [
                 'key' => $source->value,
                 'name' => $source->label(),
                 'method' => $source->method(),
                 'scope' => $supported ? $source->scope() : null,
-                'status' => $supported ? $this->status($state, $now) : 'not_configured',
+                'status' => $status,
                 'observed_at' => $supported ? $this->date($state['observed_at']) : null,
                 'issue' => $supported ? $state['issue'] : null,
                 'items' => $supported ? $this->items($source, $state) : [],
@@ -101,7 +110,15 @@ final class PublicTrendDesk
             ];
         }
 
-        return ['checked_at' => $this->date(data_get($cached, 'checked_at')), 'sources' => $sources];
+        $checkedAt = $this->date(data_get($cached, 'checked_at'));
+        $healthStatus = $hasFresh ? 'fresh' : ($hasStale ? 'stale_fallback' : 'degraded');
+
+        return [
+            'checked_at' => $checkedAt,
+            'fetched_at' => $checkedAt,
+            'health_status' => $healthStatus,
+            'sources' => $sources,
+        ];
     }
 
     /**

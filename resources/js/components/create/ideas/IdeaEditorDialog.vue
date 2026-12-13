@@ -395,8 +395,10 @@ const iconButtonClass =
                     <WritingAssistantPanel
                         :content="form.body"
                         :channel="null"
+                        :allow-visuals="true"
                         @insert="insertIntoBody"
                         @replace="replaceBody"
+                        @attach="(files) => uploader.add(files)"
                     />
                 </div>
             </aside>

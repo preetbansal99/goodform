@@ -32,7 +32,7 @@ interface SourceNote {
 }
 const props = defineProps<{
     channelId: string | null;
-    channels: { id: string; label: string }[];
+    channelOptions: { id: string; label: string }[];
     audience: {
         snapshot: Snapshot;
         followers: { date: string; count: number }[];
@@ -117,7 +117,7 @@ function editReference(entry: SourceNote) {
     <AppLayout full-width>
         <Head title="Instagram audience" />
         <main
-            class="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-8 md:px-8"
+            class="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-8 md:px-8"
         >
             <header>
                 <Link
@@ -125,7 +125,9 @@ function editReference(entry: SourceNote) {
                     class="text-sm text-muted-foreground hover:underline"
                     >Goodform workspace</Link
                 >
-                <h1 class="mt-2 font-heading text-3xl font-semibold">
+                <h1
+                    class="mt-2 font-heading text-3xl font-semibold tracking-tight"
+                >
                     Instagram audience
                 </h1>
             </header>
@@ -143,7 +145,7 @@ function editReference(entry: SourceNote) {
                             @change="selectChannel"
                         >
                             <option
-                                v-for="channel in channels"
+                                v-for="channel in channelOptions"
                                 :key="channel.id"
                                 :value="channel.id"
                             >
@@ -170,7 +172,7 @@ function editReference(entry: SourceNote) {
                     {{ refreshError }}
                 </p>
                 <section
-                    class="rounded-xl border bg-card p-5"
+                    class="border-y py-5"
                     aria-labelledby="followers-title"
                 >
                     <h2
@@ -180,7 +182,7 @@ function editReference(entry: SourceNote) {
                         Followers
                     </h2>
                     <template v-if="latest">
-                        <p class="mt-2 text-3xl font-semibold">
+                        <p class="mt-2 text-3xl font-semibold tabular-nums">
                             {{ latest.count.toLocaleString() }}
                         </p>
                         <p class="text-sm text-muted-foreground">
@@ -226,11 +228,11 @@ function editReference(entry: SourceNote) {
                         }}. Checks are limited to once every 15 minutes or
                         Meta’s retry interval.
                     </p>
-                    <div class="mt-3 grid gap-3 md:grid-cols-2">
+                    <div class="mt-5 grid gap-8 md:grid-cols-2">
                         <article
                             v-for="(title, key) in groups"
                             :key="key"
-                            class="rounded-xl border bg-card p-4"
+                            class="min-w-0"
                         >
                             <h3 class="font-medium">{{ title }}</h3>
                             <p
@@ -264,10 +266,42 @@ function editReference(entry: SourceNote) {
                                 <dl
                                     v-for="row in snapshot.groups[key].values"
                                     :key="row.label"
-                                    class="mt-2 flex justify-between gap-3 text-sm"
+                                    class="mt-3 grid grid-cols-[minmax(4rem,1fr)_2fr_4rem] items-center gap-3 text-sm"
                                 >
-                                    <dt>{{ row.label }}</dt>
-                                    <dd>{{ row.count.toLocaleString() }}</dd>
+                                    <dt class="wrap-anywhere">
+                                        {{ row.label }}
+                                    </dt>
+                                    <dd
+                                        class="col-span-2 grid grid-cols-subgrid items-center text-end tabular-nums"
+                                    >
+                                        <span
+                                            aria-hidden="true"
+                                            class="h-2 overflow-hidden rounded-sm bg-muted"
+                                        >
+                                            <span
+                                                class="block h-full bg-violet-600 dark:bg-primary"
+                                                :style="{
+                                                    width:
+                                                        (100 * row.count) /
+                                                            Math.max(
+                                                                1,
+                                                                ...(
+                                                                    snapshot
+                                                                        .groups[
+                                                                        key
+                                                                    ].values ??
+                                                                    []
+                                                                ).map(
+                                                                    (group) =>
+                                                                        group.count,
+                                                                ),
+                                                            ) +
+                                                        '%',
+                                                }"
+                                            ></span>
+                                        </span>
+                                        {{ row.count.toLocaleString() }}
+                                    </dd>
                                 </dl>
                             </template>
                         </article>

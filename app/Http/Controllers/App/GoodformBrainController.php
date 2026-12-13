@@ -90,7 +90,7 @@ class GoodformBrainController extends Controller
                 ->groupLimit(8, 'social_account_id')
                 ->get(['id', 'social_account_id', 'content_type', 'platform', 'excerpt', 'preview_metadata', 'provider_published_at'])
                 ->map(fn (AnalyticsPublication $publication): array => $this->sourceOption($publication))->values(),
-            'channels' => $channels
+            'channelOptions' => $channels
                 ->map(fn (SocialAccount $account): array => [
                     'id' => $account->id,
                     'label' => $account->accountDisplayName(),

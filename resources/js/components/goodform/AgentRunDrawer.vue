@@ -1,14 +1,21 @@
 <script setup lang="ts">
-import { IconBolt, IconCheck, IconX } from '@tabler/icons-vue';
-import { computed, reactive } from 'vue';
+import { IconBolt, IconCheck, IconPhoto, IconX } from '@tabler/icons-vue';
+import { computed, reactive, ref } from 'vue';
 
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
+import { jsonHeaders } from '@/composables/useAgentNative';
+import { openPostComposer } from '@/composables/useGlobalPostComposer';
+import {
+    visualToPngFile,
+    type GeneratedVisualsResponse,
+} from '@/lib/aiVisuals';
 import { useAgentRunStore } from '@/stores/useAgentRunStore';
 
-import { openPostComposer } from '@/composables/useGlobalPostComposer';
 const store = useAgentRunStore();
 const expandedEvents = reactive<Record<string, boolean>>({});
+const generatingVisuals = ref(false);
+const visualError = ref('');
 
 const pendingConsentSteps = computed(() =>
     (store.activeRun.value?.steps ?? []).filter(
@@ -40,6 +47,50 @@ const contentIdea = computed(() => {
 
 const toggleExpanded = (eventId: string): void => {
     expandedEvents[eventId] = !expandedEvents[eventId];
+};
+
+const openIdeaWithVisuals = async (idea: { title: string; body: string }): Promise<void> => {
+    if (generatingVisuals.value) return;
+    generatingVisuals.value = true;
+    visualError.value = '';
+    try {
+        const res = await fetch('/posts/ai/visuals', {
+            method: 'POST',
+            headers: jsonHeaders(),
+            body: JSON.stringify({
+                caption: idea.body,
+                prompt: idea.title,
+                vibe: 'editorial',
+                aspect_ratio: '4:5',
+                count: 3,
+                chatgpt_consent: true,
+            }),
+        });
+        const data = (await res.json()) as Partial<GeneratedVisualsResponse> & {
+            message?: string;
+        };
+        if (!res.ok || !Array.isArray(data.images)) {
+            throw new Error(data.message || 'Could not generate visuals right now.');
+        }
+        const files = await Promise.all(
+            data.images.map((item, idx) => visualToPngFile(item, idx)),
+        );
+        openPostComposer({
+            draft: {
+                content: idea.body,
+                media: [],
+                label_ids: [],
+                scheduled_at: null,
+                files,
+            },
+        });
+        store.closeDrawer();
+    } catch (err) {
+        visualError.value =
+            err instanceof Error ? err.message : 'Could not generate visuals right now.';
+    } finally {
+        generatingVisuals.value = false;
+    }
 };
 
 const statusBadgeClass = (status: string): string => {
@@ -160,23 +211,40 @@ const statusBadgeClass = (status: string): string => {
                         {{ source.excerpt }}
                     </p>
                 </details>
-                <Button
+                <div
                     v-if="
                         store.activeRun.value.agent_type === 'draft_assistant'
                     "
-                    @click="
-                        openPostComposer({
-                            draft: {
-                                content: contentIdea.body,
-                                media: [],
-                                label_ids: [],
-                                scheduled_at: null,
-                            },
-                        });
-                        store.closeDrawer();
-                    "
-                    >Open in composer</Button
+                    class="flex flex-wrap items-center gap-2"
                 >
+                    <Button
+                        variant="outline"
+                        size="sm"
+                        @click="
+                            openPostComposer({
+                                draft: {
+                                    content: contentIdea.body,
+                                    media: [],
+                                    label_ids: [],
+                                    scheduled_at: null,
+                                },
+                            });
+                            store.closeDrawer();
+                        "
+                        >Open in composer</Button
+                    >
+                    <Button
+                        size="sm"
+                        :disabled="generatingVisuals"
+                        @click="openIdeaWithVisuals(contentIdea)"
+                    >
+                        <IconPhoto class="me-1 size-3.5" />
+                        {{ generatingVisuals ? 'Generating…' : 'With visuals' }}
+                    </Button>
+                </div>
+                <p v-if="visualError" class="text-xs text-destructive" role="alert">
+                    {{ visualError }}
+                </p>
             </section>
             <div
                 v-if="pendingConsentSteps.length > 0"

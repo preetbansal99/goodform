@@ -27,7 +27,7 @@ final class GoodformAudienceController extends Controller
         $selected = $request->filled('channel') ? $channels->findOrFail($request->input('channel')) : $channels->first();
 
         return Inertia::render('goodform/Audience', [
-            'channels' => $channels->map(fn (SocialAccount $channel): array => [
+            'channelOptions' => $channels->map(fn (SocialAccount $channel): array => [
                 'id' => $channel->id, 'label' => $channel->handle_label ?: $channel->display_label,
             ]),
             'channelId' => $selected?->id,

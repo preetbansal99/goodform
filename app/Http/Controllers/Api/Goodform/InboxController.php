@@ -44,7 +44,10 @@ class InboxController extends Controller
             'reply_template' => ['required', 'string', 'max:1000'],
             'hourly_cap' => ['nullable', 'integer', 'min:1', 'max:750'],
             'require_human_approval' => ['nullable', 'boolean'],
+            'approval_mode' => ['nullable', 'in:per_dm,rule_approved'],
         ]);
+
+        $approvalMode = $validated['approval_mode'] ?? DmAutomationRule::APPROVAL_PER_DM;
 
         $rule = DmAutomationRule::create([
             'workspace_id' => $workspace->id,
@@ -54,11 +57,39 @@ class InboxController extends Controller
             'keywords' => $validated['keywords'],
             'reply_template' => trim($validated['reply_template']),
             'hourly_cap' => min(EvaluateDmAutomation::META_HOURLY_HARD_CEILING, (int) ($validated['hourly_cap'] ?? EvaluateDmAutomation::DEFAULT_SAFE_HOURLY_CAP)),
-            'require_human_approval' => (bool) ($validated['require_human_approval'] ?? true),
+            'require_human_approval' => $approvalMode !== DmAutomationRule::APPROVAL_RULE_APPROVED && (bool) ($validated['require_human_approval'] ?? true),
+            'approval_mode' => $approvalMode,
+            'approved_at' => $approvalMode === DmAutomationRule::APPROVAL_RULE_APPROVED ? now() : null,
+            'approved_by_user_id' => $approvalMode === DmAutomationRule::APPROVAL_RULE_APPROVED ? $request->user()->id : null,
             'active' => true,
         ]);
 
         return response()->json(['data' => $rule], 201);
+    }
+
+    public function updateRuleApproval(Request $request, DmAutomationRule $rule): JsonResponse
+    {
+        $workspace = $request->user()->currentWorkspace;
+        $this->authorize('update', $workspace);
+        abort_unless($rule->workspace_id === $workspace->id, 404);
+
+        $validated = $request->validate([
+            'approval_mode' => ['required', 'in:per_dm,rule_approved'],
+        ]);
+
+        $isRuleApproved = $validated['approval_mode'] === DmAutomationRule::APPROVAL_RULE_APPROVED;
+
+        $rule->forceFill([
+            'approval_mode' => $validated['approval_mode'],
+            'require_human_approval' => ! $isRuleApproved,
+            'approved_at' => $isRuleApproved ? now() : null,
+            'approved_by_user_id' => $isRuleApproved ? $request->user()->id : null,
+        ])->save();
+
+        return response()->json([
+            'data' => $rule->fresh(),
+            'rule_digest' => $rule->ruleDigest(),
+        ]);
     }
 
     public function evaluateInbound(Request $request, EvaluateDmAutomation $evaluator): JsonResponse

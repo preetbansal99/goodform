@@ -107,11 +107,18 @@ final class EvaluateDmAutomation
             return $this->blocked("Hourly DM pacing cap reached ({$hourlySent}/{$hourlyCap}).", $hourlySent, $hourlyCap);
         }
 
+        $requiresApproval = $matched->isRuleApproved()
+            ? false
+            : (bool) $matched->require_human_approval;
+
         return [
             'allowed' => true,
-            'policy_reason' => 'Compliant with platform messaging window and hourly pacing cap.',
+            'policy_reason' => $matched->isRuleApproved()
+                ? 'Compliant with platform messaging window, hourly cap, and pre-approved rule.'
+                : 'Compliant with platform messaging window and hourly pacing cap.',
             'matched_rule_id' => $matched->id,
-            'requires_human_approval' => (bool) $matched->require_human_approval,
+            'approval_mode' => $matched->approval_mode ?? DmAutomationRule::APPROVAL_PER_DM,
+            'requires_human_approval' => $requiresApproval,
             'draft_reply' => $matched->reply_template,
             'hourly_sent' => $hourlySent,
             'hourly_cap' => $hourlyCap,

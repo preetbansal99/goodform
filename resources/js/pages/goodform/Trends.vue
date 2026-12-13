@@ -1,11 +1,17 @@
 <script setup lang="ts">
 import { Head, router, usePoll } from '@inertiajs/vue3';
-import { IconArrowUpRight, IconRefresh } from '@tabler/icons-vue';
+import { IconArrowUpRight, IconPencilPlus, IconPhoto, IconRefresh } from '@tabler/icons-vue';
 import { computed, ref } from 'vue';
 
 import { Button } from '@/components/ui/button';
+import { jsonHeaders } from '@/composables/useAgentNative';
+import { openPostComposer } from '@/composables/useGlobalPostComposer';
 import date from '@/date';
 import AppLayout from '@/layouts/AppLayout.vue';
+import {
+    visualToPngFile,
+    type GeneratedVisualsResponse,
+} from '@/lib/aiVisuals';
 import { formatNumberCompact } from '@/lib/utils';
 import { userTimezone } from '@/preferences';
 import { refresh } from '@/routes/goodform/trends';
@@ -28,6 +34,7 @@ interface PublicSignal {
     url: string;
     category: string;
     metrics: Record<string, number>;
+    source_name?: string;
 }
 
 interface TrendSource {
@@ -41,9 +48,20 @@ interface TrendSource {
     items: PublicSignal[];
 }
 
-const props = defineProps<{
-    snapshot: { checked_at: string | null; sources: TrendSource[] };
-}>();
+const props = withDefaults(
+    defineProps<{
+        snapshot: {
+            checked_at: string | null;
+            fetched_at?: string | null;
+            health_status?: 'fresh' | 'stale_fallback' | 'degraded';
+            sources: TrendSource[];
+        };
+        matches?: PublicSignal[];
+    }>(),
+    {
+        matches: () => [],
+    },
+);
 
 const statuses: Record<SourceStatus, string> = {
     included: 'Included',
@@ -67,6 +85,8 @@ const sourceGroups = computed(() =>
 );
 const hasEvidence = computed(() => sourceGroups.value.length > 0);
 const isChecking = ref(false);
+const draftingVisualId = ref<string | null>(null);
+const draftError = ref('');
 
 const formatInstant = (value: string): string =>
     date.formatDateTimeInTimezone(value, userTimezone.value);
@@ -83,7 +103,70 @@ const statusClass = (status: SourceStatus): string => {
     return 'bg-muted text-muted-foreground';
 };
 
-usePoll(300_000, { only: ['snapshot'] });
+const buildSignalDraft = (item: PublicSignal, sourceName?: string): string => {
+    const label = sourceName ? `${sourceName} signal` : 'Trending signal';
+    return `${item.title}\n\nAngle: What this ${label.toLowerCase()} means for our audience.\n\nSource: ${item.url}`;
+};
+
+const draftFromSignal = (item: PublicSignal, sourceName?: string): void => {
+    openPostComposer({
+        draft: {
+            content: buildSignalDraft(item, sourceName),
+            media: [],
+            scheduled_at: null,
+            label_ids: [],
+        },
+    });
+};
+
+const draftFromSignalWithVisuals = async (
+    item: PublicSignal,
+    sourceName?: string,
+): Promise<void> => {
+    if (draftingVisualId.value !== null) return;
+    draftingVisualId.value = item.id;
+    draftError.value = '';
+    const content = buildSignalDraft(item, sourceName);
+    try {
+        const res = await fetch('/posts/ai/visuals', {
+            method: 'POST',
+            headers: jsonHeaders(),
+            body: JSON.stringify({
+                caption: content,
+                prompt: item.title,
+                vibe: 'editorial',
+                aspect_ratio: '4:5',
+                count: 3,
+                chatgpt_consent: true,
+            }),
+        });
+        const data = (await res.json()) as Partial<GeneratedVisualsResponse> & {
+            message?: string;
+        };
+        if (!res.ok || !Array.isArray(data.images)) {
+            throw new Error(data.message || 'Could not generate visuals right now.');
+        }
+        const files = await Promise.all(
+            data.images.map((visual, idx) => visualToPngFile(visual, idx)),
+        );
+        openPostComposer({
+            draft: {
+                content,
+                media: [],
+                scheduled_at: null,
+                label_ids: [],
+                files,
+            },
+        });
+    } catch (err) {
+        draftError.value =
+            err instanceof Error ? err.message : 'Could not generate visuals right now.';
+    } finally {
+        draftingVisualId.value = null;
+    }
+};
+
+usePoll(300_000, { only: ['snapshot', 'matches'] });
 
 const checkForUpdates = (): void => {
     if (isChecking.value) {
@@ -94,7 +177,7 @@ const checkForUpdates = (): void => {
         refresh.url(),
         {},
         {
-            only: ['snapshot'],
+            only: ['snapshot', 'matches'],
             preserveScroll: true,
             onStart: () => {
                 isChecking.value = true;
@@ -121,11 +204,23 @@ const checkForUpdates = (): void => {
                         Trend Desk
                     </h1>
                     <p class="mt-2 max-w-2xl text-sm text-muted-foreground">
-                        A shared snapshot of public activity. Each source covers
-                        its own sample and uses its own metrics.
+                        A shared snapshot of public activity. Turn relevant
+                        signals directly into drafts with matched visuals.
                     </p>
                 </div>
                 <div class="flex flex-wrap items-center gap-3">
+                    <span
+                        v-if="snapshot.health_status"
+                        class="rounded-full bg-muted px-2.5 py-1 text-xs font-medium"
+                    >
+                        {{
+                            snapshot.health_status === 'fresh'
+                                ? 'Fresh'
+                                : snapshot.health_status === 'stale_fallback'
+                                  ? 'Stale fallback'
+                                  : 'Degraded'
+                        }}
+                    </span>
                     <time
                         v-if="snapshot.checked_at"
                         :datetime="snapshot.checked_at"
@@ -145,6 +240,66 @@ const checkForUpdates = (): void => {
                     </Button>
                 </div>
             </header>
+
+            <p v-if="draftError" class="text-sm text-destructive" role="alert">
+                {{ draftError }}
+            </p>
+
+            <section
+                v-if="matches.length > 0"
+                class="rounded-xl border bg-card p-5"
+                aria-label="Matched for your workspace"
+            >
+                <h2 class="text-base font-semibold">
+                    Matched for your workspace
+                </h2>
+                <p class="mt-1 text-xs text-muted-foreground">
+                    Signals matching your Brand Profile, connected channels, or
+                    tracked competitors.
+                </p>
+                <div class="mt-3 grid gap-3 sm:grid-cols-2">
+                    <div
+                        v-for="item in matches"
+                        :key="`match-${item.id}`"
+                        class="flex flex-col justify-between gap-2 rounded-lg border p-3"
+                    >
+                        <div>
+                            <a
+                                :href="item.url"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                class="text-sm font-medium hover:underline"
+                            >
+                                {{ item.title }}
+                            </a>
+                            <p class="mt-1 text-xs text-muted-foreground">
+                                {{ item.source_name || item.category }}
+                            </p>
+                        </div>
+                        <div class="flex flex-wrap gap-2">
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                @click="draftFromSignal(item, item.source_name)"
+                            >
+                                <IconPencilPlus class="me-1 size-3.5" />
+                                Draft from signal
+                            </Button>
+                            <Button
+                                type="button"
+                                size="sm"
+                                :disabled="draftingVisualId !== null"
+                                :loading="draftingVisualId === item.id"
+                                @click="draftFromSignalWithVisuals(item, item.source_name)"
+                            >
+                                <IconPhoto class="me-1 size-3.5" />
+                                Draft + Visuals
+                            </Button>
+                        </div>
+                    </div>
+                </div>
+            </section>
 
             <div class="grid gap-7 lg:grid-cols-[minmax(0,1fr)_20rem]">
                 <section
@@ -211,40 +366,66 @@ const checkForUpdates = (): void => {
                                 :key="item.id"
                                 class="py-3"
                             >
-                                <a
-                                    :href="item.url"
-                                    class="inline-flex items-start gap-1.5 text-sm font-medium break-words hover:underline"
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                >
-                                    {{ item.title }}
-                                    <IconArrowUpRight
-                                        aria-hidden="true"
-                                        class="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
-                                    />
-                                </a>
-                                <p
-                                    v-if="item.category"
-                                    class="mt-1 text-xs text-muted-foreground"
-                                >
-                                    {{ item.category }}
-                                </p>
-                                <dl
-                                    class="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground"
-                                >
-                                    <div
-                                        v-for="(value, metric) in item.metrics"
-                                        :key="metric"
-                                        class="flex flex-row-reverse items-center gap-1"
-                                    >
-                                        <dt>{{ metric }}</dt>
-                                        <dd
-                                            class="font-medium text-foreground tabular-nums"
+                                <div class="flex flex-wrap items-start justify-between gap-2">
+                                    <div class="min-w-0 flex-1">
+                                        <a
+                                            :href="item.url"
+                                            class="inline-flex items-start gap-1.5 text-sm font-medium break-words hover:underline"
+                                            target="_blank"
+                                            rel="noopener noreferrer"
                                         >
-                                            {{ formatNumberCompact(value) }}
-                                        </dd>
+                                            {{ item.title }}
+                                            <IconArrowUpRight
+                                                aria-hidden="true"
+                                                class="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
+                                            />
+                                        </a>
+                                        <p
+                                            v-if="item.category"
+                                            class="mt-1 text-xs text-muted-foreground"
+                                        >
+                                            {{ item.category }}
+                                        </p>
+                                        <dl
+                                            class="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground"
+                                        >
+                                            <div
+                                                v-for="(value, metric) in item.metrics"
+                                                :key="metric"
+                                                class="flex flex-row-reverse items-center gap-1"
+                                            >
+                                                <dt>{{ metric }}</dt>
+                                                <dd
+                                                    class="font-medium text-foreground tabular-nums"
+                                                >
+                                                    {{ formatNumberCompact(value) }}
+                                                </dd>
+                                            </div>
+                                        </dl>
                                     </div>
-                                </dl>
+                                    <div class="flex shrink-0 items-center gap-1.5">
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="ghost"
+                                            @click="draftFromSignal(item, source.name)"
+                                        >
+                                            <IconPencilPlus class="me-1 size-3.5" />
+                                            Draft
+                                        </Button>
+                                        <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            :disabled="draftingVisualId !== null"
+                                            :loading="draftingVisualId === item.id"
+                                            @click="draftFromSignalWithVisuals(item, source.name)"
+                                        >
+                                            <IconPhoto class="me-1 size-3.5" />
+                                            + Visuals
+                                        </Button>
+                                    </div>
+                                </div>
                             </li>
                         </ul>
                     </article>
