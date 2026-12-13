@@ -1,0 +1,22 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Http\Middleware\Mcp\AuthenticateMcp;
+use App\Http\Middleware\Mcp\ChallengeChatGptToolCalls;
+use App\Http\Middleware\Mcp\LoadMcpWorkspace;
+use App\Mcp\Servers\GoodformIntelligenceServer;
+use App\Mcp\Servers\TryPostServer;
+use Illuminate\Support\Facades\Route;
+use Laravel\Mcp\Facades\Mcp;
+
+Route::middleware('throttle:mcp-oauth')->group(fn () => Mcp::oauthRoutes());
+
+$mcpMiddleware = [ChallengeChatGptToolCalls::class, AuthenticateMcp::class.':api', LoadMcpWorkspace::class, 'throttle:mcp'];
+
+Mcp::web('/mcp/goodform/intelligence', GoodformIntelligenceServer::class)
+    ->middleware($mcpMiddleware)
+    ->name('mcp.goodform.intelligence');
+Mcp::web('/mcp/goodform', TryPostServer::class)->middleware($mcpMiddleware)->name('mcp.goodform');
+Mcp::web('/mcp/trypost', TryPostServer::class)->middleware($mcpMiddleware)
+    ->name('mcp.trypost');
