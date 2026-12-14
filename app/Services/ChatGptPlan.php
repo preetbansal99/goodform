@@ -201,9 +201,11 @@ class ChatGptPlan
 
     /**
      * Generate a single image using the user's connected ChatGPT Plan OAuth token.
-     * Tries OpenAI /v1/responses (image_generation tool) first, then /v1/images/generations.
+     * Supports optional reference images (template and/or character data URIs).
+     * Tries OpenAI /v1/responses (image_generation tool) first, then /v1/images/edits or /v1/images/generations.
      * Returns null on transport/scope refusal so callers can fall back cleanly.
      *
+     * @param  list<string>  $referenceImages
      * @return array{data_uri: string, mime: string, transport: string}|null
      */
     public function generateImage(
@@ -212,6 +214,7 @@ class ChatGptPlan
         string $prompt,
         string $aspectRatio = '4:5',
         string $quality = 'medium',
+        array $referenceImages = [],
     ): ?array {
         $token = $this->accessToken($connection, $expectedClient);
         $size = self::mapImageSize($aspectRatio);
@@ -220,12 +223,14 @@ class ChatGptPlan
             ? $connection->registration['model']
             : (string) config('goodform_brain.model', 'gpt-4.1-mini');
 
-        $fromResponses = $this->tryResponsesImageGeneration($token, $model, $prompt, $size, $quality);
+        $cleanRefs = $this->sanitizeReferenceImages($referenceImages);
+
+        $fromResponses = $this->tryResponsesImageGeneration($token, $model, $prompt, $size, $quality, $cleanRefs);
         if ($fromResponses !== null) {
             return $fromResponses;
         }
 
-        return $this->tryDirectImagesGeneration($token, $prompt, $size, $quality);
+        return $this->tryDirectImagesGeneration($token, $prompt, $size, $quality, $cleanRefs);
     }
 
     public static function mapImageSize(string $aspectRatio): string
@@ -236,19 +241,32 @@ class ChatGptPlan
         };
     }
 
-    /** @return array{data_uri: string, mime: string, transport: string}|null */
+    /**
+     * @param  list<string>  $referenceImages
+     * @return array{data_uri: string, mime: string, transport: string}|null
+     */
     private function tryResponsesImageGeneration(
         string $token,
         string $model,
         string $prompt,
         string $size,
         string $quality,
+        array $referenceImages = [],
     ): ?array {
         try {
-            $response = $this->http()->withToken($token)->timeout(65)
+            $input = $prompt;
+            if ($referenceImages !== []) {
+                $content = [['type' => 'input_text', 'text' => $prompt]];
+                foreach ($referenceImages as $uri) {
+                    $content[] = ['type' => 'input_image', 'image_url' => $uri, 'detail' => 'high'];
+                }
+                $input = [['role' => 'user', 'content' => $content]];
+            }
+
+            $response = $this->http()->withToken($token)->timeout(85)
                 ->post(self::RESOURCE.'/responses', [
                     'model' => $model,
-                    'input' => $prompt,
+                    'input' => $input,
                     'tools' => [[
                         'type' => 'image_generation',
                         'size' => $size,
@@ -281,15 +299,48 @@ class ChatGptPlan
         }
     }
 
-    /** @return array{data_uri: string, mime: string, transport: string}|null */
+    /**
+     * @param  list<string>  $referenceImages
+     * @return array{data_uri: string, mime: string, transport: string}|null
+     */
     private function tryDirectImagesGeneration(
         string $token,
         string $prompt,
         string $size,
         string $quality,
+        array $referenceImages = [],
     ): ?array {
         try {
-            $response = $this->http()->withToken($token)->timeout(50)
+            if ($referenceImages !== []) {
+                $pending = $this->http()->withToken($token)->timeout(75);
+                $attached = 0;
+                foreach ($referenceImages as $idx => $uri) {
+                    $decoded = $this->decodeDataUri($uri);
+                    if ($decoded === null) {
+                        continue;
+                    }
+                    $ext = $decoded['mime'] === 'image/jpeg' ? 'jpg' : ($decoded['mime'] === 'image/webp' ? 'webp' : 'png');
+                    $pending = $pending->attach('image[]', $decoded['bytes'], "ref-{$idx}.{$ext}", ['Content-Type' => $decoded['mime']]);
+                    $attached++;
+                }
+
+                if ($attached > 0) {
+                    $editRes = $pending->post(self::RESOURCE.'/images/edits', [
+                        'model' => 'gpt-image-1',
+                        'prompt' => $prompt,
+                        'size' => $size,
+                        'quality' => $quality,
+                    ]);
+                    if ($editRes->successful()) {
+                        $b64 = $editRes->json('data.0.b64_json');
+                        if (is_string($b64) && $b64 !== '') {
+                            return $this->validateImageBase64($b64, 'chatgpt');
+                        }
+                    }
+                }
+            }
+
+            $response = $this->http()->withToken($token)->timeout(55)
                 ->post(self::RESOURCE.'/images/generations', [
                     'model' => 'gpt-image-1',
                     'prompt' => $prompt,
@@ -314,6 +365,39 @@ class ChatGptPlan
         } catch (\Throwable) {
             return null;
         }
+    }
+
+    /**
+     * @param  list<string>  $referenceImages
+     * @return list<string>
+     */
+    private function sanitizeReferenceImages(array $referenceImages): array
+    {
+        $clean = [];
+        foreach (array_slice($referenceImages, 0, 2) as $uri) {
+            if (! is_string($uri)) {
+                continue;
+            }
+            if ($this->decodeDataUri($uri) !== null) {
+                $clean[] = $uri;
+            }
+        }
+
+        return $clean;
+    }
+
+    /** @return array{mime: string, bytes: string}|null */
+    private function decodeDataUri(string $uri): ?array
+    {
+        if (preg_match('/^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+\/=]+)$/', trim($uri), $m) !== 1) {
+            return null;
+        }
+        $bytes = base64_decode($m[2], true);
+        if ($bytes === false || $bytes === '' || strlen($bytes) > 8 * 1024 * 1024) {
+            return null;
+        }
+
+        return ['mime' => $m[1], 'bytes' => $bytes];
     }
 
     private function extractImageBase64FromResponses(string $body, string $contentType): ?string

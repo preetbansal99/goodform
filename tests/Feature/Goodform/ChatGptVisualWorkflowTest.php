@@ -67,3 +67,27 @@ it('falls back cleanly to brand-locked SVG plates when offline for both post vis
         ->and($slideResult[0]['image_source'])->toBe('svg')
         ->and($slideResult[0]['prompt'])->toContain('STRICTLY AVOID:');
 });
+
+it('injects template fidelity, character consistency, and anti-slop rules for full AI carousel slides', function (): void {
+    $skill = new DesignVibeSkill;
+
+    $prompt = $skill->compileSinglePrompt(
+        concept: 'IITR Connect has four modes: Friends, Casual Dating, Serious, Open To All.',
+        angleIndex: 0,
+        vibe: DesignVibeSkill::VIBE_FROSTED_STORY,
+        aspectRatio: '9:16',
+        characterDescription: 'Minimalist 3D clay campus mascot wearing a blue hoodie',
+        hasTemplateReference: true,
+        hasCharacterReference: true,
+        renderTextInImage: true,
+    );
+
+    expect($prompt)
+        ->toContain('TEMPLATE FIDELITY:')
+        ->toContain('CHARACTER CONSISTENCY:')
+        ->toContain('Reference image 2 is the brand character.')
+        ->toContain('Minimalist 3D clay campus mascot wearing a blue hoodie')
+        ->toContain('TYPOGRAPHY & LAYOUT:')
+        ->toContain('STRICTLY AVOID:')
+        ->toContain('uncanny AI plastic skin');
+});

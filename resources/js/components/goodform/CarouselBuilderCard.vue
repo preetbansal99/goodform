@@ -1,6 +1,11 @@
 <script setup lang="ts">
 import { jsonHeaders } from '@/composables/useAgentNative';
 import { openPostComposer } from '@/composables/useGlobalPostComposer';
+import {
+    DESIGN_VIBES,
+    VISUAL_SOURCE_LABEL,
+    type DesignVibe,
+} from '@/lib/aiVisuals';
 import { carousel, outline } from '@/routes/goodform/tools';
 import type { SidebarChannel } from '@/types/channel';
 import { usePage } from '@inertiajs/vue3';
@@ -8,6 +13,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 
 type AspectRatio = '9:16' | '4:5' | '1:1';
 type LayoutStyle = 'classic' | 'frosted_card' | 'editorial' | 'full_bleed';
+type RenderMode = 'full_ai_slide' | 'background_only';
 
 interface CarouselTemplateItem {
     id: string;
@@ -88,17 +94,23 @@ const points = ref(lines.slice(1, 9).join('\n'));
 const closing = ref('What would you add?');
 const ratio = ref<AspectRatio>('4:5');
 const layoutStyle = ref<LayoutStyle>('classic');
+const designVibe = ref<DesignVibe>('frosted_story');
+const renderMode = ref<RenderMode>('full_ai_slide');
 
 const slides = ref<string[]>([]);
 const slideImages = ref<Record<number, string>>({});
+const slideSources = ref<Record<number, 'chatgpt' | 'openai' | 'svg'>>({});
+const slideFullAi = ref<Record<number, boolean>>({});
 const colors = ref({ bg: '#202420', fg: '#fbf5e6', accent: '#eca477' });
 const index = ref(0);
 const busy = ref(false);
 const generatingImages = ref(false);
 const savingTemplate = ref(false);
 const error = ref('');
+const statusHint = ref('');
 const preview = ref<HTMLCanvasElement>();
 const templateInput = ref<HTMLInputElement>();
+const characterInput = ref<HTMLInputElement>();
 
 const presets = ref<CarouselTemplateItem[]>(BUILTIN_PRESETS);
 const workspaceTemplates = ref<CarouselTemplateItem[]>([]);
@@ -108,6 +120,10 @@ const autoGenerateImages = ref(false);
 const uploadedFile = ref<File | null>(null);
 const uploadedPreviewUrl = ref<string | null>(null);
 const customTemplateName = ref('');
+
+const characterFile = ref<File | null>(null);
+const characterPreviewUrl = ref<string | null>(null);
+const characterDescription = ref('');
 
 const imageCache = new Map<string, HTMLImageElement>();
 const imageTick = ref(0);
@@ -141,6 +157,21 @@ function csrfHeader(): Record<string, string> {
         'meta[name="csrf-token"]',
     )?.content;
     return token ? { 'X-CSRF-TOKEN': token, Accept: 'application/json' } : { Accept: 'application/json' };
+}
+
+function fileToDataUri(file: File): Promise<string> {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+            if (typeof reader.result === 'string') {
+                resolve(reader.result);
+            } else {
+                reject(new Error('Could not read file.'));
+            }
+        };
+        reader.onerror = () => reject(new Error('Could not read file.'));
+        reader.readAsDataURL(file);
+    });
 }
 
 function loadCachedImage(src: string | null | undefined): HTMLImageElement | null {
@@ -178,6 +209,26 @@ async function ensureImageLoaded(src: string | null | undefined): Promise<HTMLIm
             imageCache.set(src, img);
         }
     });
+}
+
+function sampleImageLuminance(img: HTMLImageElement): number | null {
+    try {
+        const probe = document.createElement('canvas');
+        probe.width = 16;
+        probe.height = 16;
+        const pctx = probe.getContext('2d');
+        if (!pctx) return null;
+        pctx.drawImage(img, 0, 0, 16, 16);
+        const data = pctx.getImageData(0, 0, 16, 16).data;
+        let total = 0;
+        const count = data.length / 4;
+        for (let k = 0; k < data.length; k += 4) {
+            total += relLuminance(data[k], data[k + 1], data[k + 2]);
+        }
+        return count > 0 ? total / count : null;
+    } catch {
+        return null;
+    }
 }
 
 async function fetchTemplates() {
@@ -223,6 +274,9 @@ onMounted(async () => {
 onBeforeUnmount(() => {
     if (uploadedPreviewUrl.value) {
         URL.revokeObjectURL(uploadedPreviewUrl.value);
+    }
+    if (characterPreviewUrl.value) {
+        URL.revokeObjectURL(characterPreviewUrl.value);
     }
 });
 
@@ -270,6 +324,30 @@ function clearUploadedTemplate() {
     }
 }
 
+function triggerCharacterUpload() {
+    characterInput.value?.click();
+}
+
+function onCharacterFileChange(event: Event) {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+    if (characterPreviewUrl.value) {
+        URL.revokeObjectURL(characterPreviewUrl.value);
+    }
+    characterFile.value = file;
+    characterPreviewUrl.value = URL.createObjectURL(file);
+    input.value = '';
+}
+
+function clearCharacter() {
+    if (characterPreviewUrl.value) {
+        URL.revokeObjectURL(characterPreviewUrl.value);
+    }
+    characterFile.value = null;
+    characterPreviewUrl.value = null;
+}
+
 async function saveCustomTemplate() {
     if (!uploadedFile.value) return;
     savingTemplate.value = true;
@@ -308,6 +386,7 @@ async function saveCustomTemplate() {
 async function build() {
     busy.value = true;
     error.value = '';
+    statusHint.value = '';
     try {
         const items = points.value
             .split('\n')
@@ -328,7 +407,7 @@ async function build() {
                 cta: closing.value,
                 aspect_ratio: ratio.value,
                 template_id: isUuidTemplate ? tpl.id : null,
-                auto_generate_images: autoGenerateImages.value,
+                auto_generate_images: false,
             }),
         });
         const data = await res.json();
@@ -356,14 +435,14 @@ async function build() {
         slides.value = builtSlides.map((s) =>
             s.kind === 'cover' ? s.headline : s.body,
         );
-        const nextImages: Record<number, string> = {};
-        builtSlides.forEach((s, i) => {
-            if (s.image_data_uri) {
-                nextImages[i] = s.image_data_uri;
-            }
-        });
-        slideImages.value = nextImages;
+        slideImages.value = {};
+        slideSources.value = {};
+        slideFullAi.value = {};
         index.value = 0;
+
+        if (autoGenerateImages.value) {
+            void generateVisuals(null);
+        }
     } catch (e) {
         error.value =
             e instanceof Error ? e.message : 'Could not build slides.';
@@ -376,6 +455,7 @@ async function generateVisuals(singleIndex: number | null = null) {
     if (!slides.value.length) return;
     generatingImages.value = true;
     error.value = '';
+    statusHint.value = '';
     try {
         const targetSlides =
             singleIndex !== null
@@ -394,12 +474,28 @@ async function generateVisuals(singleIndex: number | null = null) {
                       body: text,
                   }));
 
+        const tpl = activeTemplate.value;
+        const isUuidTemplate = tpl && !tpl.is_preset;
+        const templateImageDataUri =
+            selectedTemplateId.value === 'custom-upload' && uploadedFile.value
+                ? await fileToDataUri(uploadedFile.value)
+                : null;
+        const characterImageDataUri = characterFile.value
+            ? await fileToDataUri(characterFile.value)
+            : null;
+
         const res = await fetch('/workspace/tools/carousel/images', {
             method: 'POST',
             headers: jsonHeaders(),
             body: JSON.stringify({
                 topic: topic.value,
                 aspect_ratio: ratio.value,
+                vibe: designVibe.value,
+                render_mode: renderMode.value,
+                template_id: isUuidTemplate ? tpl.id : null,
+                template_image_data_uri: templateImageDataUri,
+                character_image_data_uri: characterImageDataUri,
+                character_description: characterDescription.value.trim() || null,
                 theme: colors.value,
                 slides: targetSlides,
             }),
@@ -410,17 +506,37 @@ async function generateVisuals(singleIndex: number | null = null) {
         }
 
         const updated = { ...slideImages.value };
+        const updatedSources = { ...slideSources.value };
+        const updatedFullAi = { ...slideFullAi.value };
         const items = (payload?.data?.images ?? []) as Array<{
             index: number;
             image_data_uri: string;
+            image_source?: 'chatgpt' | 'openai' | 'svg';
         }>;
         items.forEach((item) => {
             const targetIdx = item.index - 1;
             if (targetIdx >= 0 && item.image_data_uri) {
                 updated[targetIdx] = item.image_data_uri;
+                const src = item.image_source ?? 'svg';
+                updatedSources[targetIdx] = src;
+                updatedFullAi[targetIdx] =
+                    renderMode.value === 'full_ai_slide' && src !== 'svg';
             }
         });
         slideImages.value = updated;
+        slideSources.value = updatedSources;
+        slideFullAi.value = updatedFullAi;
+
+        if (payload?.data?.provider === 'svg') {
+            statusHint.value =
+                'Rendered offline SVG fallback. Connect ChatGPT in Brain Studio or set OPENAI_API_KEY for live AI template + character images.';
+        } else {
+            const label =
+                payload?.data?.provider === 'chatgpt'
+                    ? 'ChatGPT AI'
+                    : 'OpenAI AI';
+            statusHint.value = `Generated with ${label} (${designVibe.value.replace('_', ' ')} anti-slop skill).`;
+        }
     } catch (e) {
         error.value =
             e instanceof Error ? e.message : 'Could not generate slide images.';
@@ -431,8 +547,14 @@ async function generateVisuals(singleIndex: number | null = null) {
 
 function clearSlideVisual(slideIdx: number) {
     const next = { ...slideImages.value };
+    const nextSources = { ...slideSources.value };
+    const nextFullAi = { ...slideFullAi.value };
     delete next[slideIdx];
+    delete nextSources[slideIdx];
+    delete nextFullAi[slideIdx];
     slideImages.value = next;
+    slideSources.value = nextSources;
+    slideFullAi.value = nextFullAi;
 }
 
 function hexToRgb(hex: string): [number, number, number] {
@@ -620,6 +742,16 @@ function paint(
     const bgImg = resolvedBgImg !== undefined ? resolvedBgImg : loadCachedImage(imgSrc);
     if (bgImg) {
         drawCoverImage(ctx, bgImg, 0, 0, w, h);
+        const sampledLum = sampleImageLuminance(bgImg);
+        if (sampledLum !== null) {
+            backdropLum = sampledLum;
+        }
+    }
+
+    // If this slide was generated in AI Full Slide mode by a live AI provider,
+    // render the finished AI image cleanly without stamping a canvas card over it.
+    if (bgImg && slideImages.value[i] && slideFullAi.value[i]) {
+        return true;
     }
 
     const safeW = w - padX * 2;
@@ -646,7 +778,7 @@ function paint(
     if (layoutStyle.value === 'frosted_card') {
         const cardPad = 64;
         const cardMaxH = safeBottom - padTop - 32;
-        const isDark = Boolean(bgImg) && backdropLum < 0.45;
+        const isDark = Boolean(bgImg) && backdropLum < 0.38;
         const cardFill = isDark
             ? 'rgba(18, 20, 26, 0.76)'
             : 'rgba(255, 255, 255, 0.86)';
@@ -677,7 +809,7 @@ function paint(
         ctx.save();
         ctx.beginPath();
         ctx.roundRect(padX, cardY, safeW, cardH, 36);
-        ctx.shadowColor = 'rgba(15, 23, 42, 0.22)';
+        ctx.shadowColor = 'rgba(15, 23, 42, 0.18)';
         ctx.shadowBlur = 40;
         ctx.shadowOffsetY = 16;
         ctx.fillStyle = cardFill;
@@ -808,6 +940,7 @@ watch(
         layoutStyle,
         colors,
         slideImages,
+        slideFullAi,
         activeTemplateImageUrl,
         imageTick,
     ],
@@ -886,9 +1019,16 @@ async function attach() {
             class="sr-only"
             @change="onTemplateFileChange"
         />
+        <input
+            ref="characterInput"
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            class="sr-only"
+            @change="onCharacterFileChange"
+        />
 
         <fieldset :disabled="busy" class="space-y-3">
-            <div class="space-y-2 rounded-md border bg-background/40 p-2.5">
+            <div class="space-y-2.5 rounded-md border bg-background/40 p-2.5">
                 <div class="flex flex-wrap items-center gap-2">
                     <select
                         v-model="selectedTemplateId"
@@ -973,6 +1113,80 @@ async function attach() {
                         Clear
                     </button>
                 </div>
+
+                <!-- Character / Mascot Reference + Anti-Slop Design Skill -->
+                <div class="space-y-2 border-t border-border/60 pt-2">
+                    <div class="flex flex-wrap items-center gap-2">
+                        <img
+                            v-if="characterPreviewUrl"
+                            :src="characterPreviewUrl"
+                            alt="Character reference"
+                            class="size-7 rounded border object-cover"
+                        />
+                        <button
+                            type="button"
+                            class="rounded border bg-background px-2.5 py-1 text-xs hover:bg-accent"
+                            @click="triggerCharacterUpload"
+                        >
+                            {{
+                                characterFile
+                                    ? 'Change character'
+                                    : 'Upload character'
+                            }}
+                        </button>
+                        <button
+                            v-if="characterFile"
+                            type="button"
+                            class="rounded border px-2 py-1 text-xs text-muted-foreground hover:text-foreground"
+                            @click="clearCharacter"
+                        >
+                            Remove
+                        </button>
+                        <input
+                            v-model="characterDescription"
+                            type="text"
+                            maxlength="400"
+                            placeholder="Character / scene brief (e.g. minimalist campus mascot in blue hoodie)"
+                            class="min-w-0 flex-1 rounded border bg-background px-2 py-1 text-xs"
+                        />
+                    </div>
+
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div class="flex flex-wrap items-center gap-1">
+                            <span class="mr-1 text-[11px] font-medium text-muted-foreground">
+                                Anti-slop skill:
+                            </span>
+                            <button
+                                v-for="vibe in DESIGN_VIBES"
+                                :key="vibe.value"
+                                type="button"
+                                class="rounded border px-2 py-0.5 text-[11px] font-medium transition"
+                                :class="
+                                    designVibe === vibe.value
+                                        ? 'border-foreground bg-foreground text-background'
+                                        : 'border-border bg-background text-muted-foreground hover:text-foreground'
+                                "
+                                :title="vibe.hint"
+                                @click="designVibe = vibe.value"
+                            >
+                                {{ vibe.label }}
+                            </button>
+                        </div>
+
+                        <select
+                            v-model="renderMode"
+                            aria-label="AI render mode"
+                            class="rounded border bg-background px-2 py-0.5 text-[11px]"
+                        >
+                            <option value="full_ai_slide">
+                                AI Full Slide (template + character)
+                            </option>
+                            <option value="background_only">
+                                AI Scene + Editable Text Overlay
+                            </option>
+                        </select>
+                    </div>
+                </div>
             </div>
 
             <template v-if="!slides.length">
@@ -1011,7 +1225,7 @@ async function attach() {
                             type="checkbox"
                             class="rounded border"
                         />
-                        Auto-generate slide images
+                        Auto-generate AI slide images
                     </label>
                 </div>
             </template>
@@ -1023,6 +1237,12 @@ async function attach() {
                         class="mx-auto max-h-[38vh] w-auto max-w-full rounded border border-border/40"
                         aria-label="Slide preview"
                     />
+                    <span
+                        v-if="slideSources[index]"
+                        class="absolute top-2 right-2 rounded-full bg-background/90 px-2 py-0.5 text-[10px] font-medium text-foreground shadow-sm"
+                    >
+                        {{ VISUAL_SOURCE_LABEL[slideSources[index]] }}
+                    </span>
                 </div>
                 <div class="flex flex-wrap justify-center gap-2">
                     <button
@@ -1065,10 +1285,10 @@ async function attach() {
                         >
                             {{
                                 generatingImages
-                                    ? 'Generating…'
+                                    ? 'Generating AI…'
                                     : slideImages[index]
-                                      ? 'Regenerate visual'
-                                      : 'Generate images'
+                                      ? 'Regenerate AI slide'
+                                      : 'Generate AI images'
                             }}
                         </button>
                         <button
@@ -1102,8 +1322,11 @@ async function attach() {
                 </div>
             </template>
         </fieldset>
-        <p v-if="busy || generatingImages" role="status">
-            {{ generatingImages ? 'Generating slide visuals…' : 'Preparing slides…' }}
+        <p v-if="busy || generatingImages" role="status" class="text-xs text-muted-foreground">
+            {{ generatingImages ? 'Generating AI slides using template, character & anti-slop skill…' : 'Preparing slides…' }}
+        </p>
+        <p v-if="statusHint" class="text-xs text-muted-foreground">
+            {{ statusHint }}
         </p>
         <p v-if="error" role="alert" class="text-destructive">{{ error }}</p>
     </section>

@@ -111,12 +111,13 @@ final class GenerateSlideImages
     }
 
     /**
-     * Generate background visuals for each slide in a carousel/story deck.
+     * Generate background or complete AI visuals for each slide in a carousel/story deck.
      * Uses ChatGPT Plan OAuth when connected, then OpenAI API key, otherwise
      * falls back deterministically to crisp brand-locked SVG artwork.
      *
      * @param  list<array{index: int, kind?: string, headline?: string, body?: string}>  $slides
      * @param  array{bg: string, fg: string, accent: string, font?: string}  $theme
+     * @param  list<string>  $referenceImages
      * @return list<array{index: int, prompt: string, image_data_uri: string, image_source: string, width: int, height: int}>
      */
     public function generateForSlides(
@@ -128,6 +129,11 @@ final class GenerateSlideImages
         ?GoodformChatGptConnection $connection = null,
         string $vibe = DesignVibeSkill::VIBE_EDITORIAL,
         ?string $brandMarkdown = null,
+        array $referenceImages = [],
+        ?string $characterDescription = null,
+        bool $hasTemplateReference = false,
+        bool $hasCharacterReference = false,
+        bool $renderTextInImage = false,
     ): array {
         [$width, $height] = $this->dimensionsFor($aspectRatio);
         $resolvedVibe = $this->vibeSkill->normalizeVibe($vibe);
@@ -154,6 +160,10 @@ final class GenerateSlideImages
                 aspectRatio: $aspectRatio,
                 brandMarkdown: $brandMarkdown,
                 themeOverride: $theme,
+                characterDescription: $characterDescription,
+                hasTemplateReference: $hasTemplateReference,
+                hasCharacterReference: $hasCharacterReference,
+                renderTextInImage: $renderTextInImage,
             );
 
             $resolved = ($allowNetwork && $i < 6)
@@ -164,6 +174,7 @@ final class GenerateSlideImages
                     connection: $connection,
                     apiKey: $apiKey,
                     allowNetwork: true,
+                    referenceImages: $referenceImages,
                 )
                 : null;
 
@@ -203,6 +214,7 @@ final class GenerateSlideImages
     }
 
     /**
+     * @param  list<string>  $referenceImages
      * @return array{data_uri: string, source: string}|null
      */
     private function resolveVisualDataUri(
@@ -212,6 +224,7 @@ final class GenerateSlideImages
         ?GoodformChatGptConnection $connection,
         ?string $apiKey,
         bool $allowNetwork,
+        array $referenceImages = [],
     ): ?array {
         if (! $allowNetwork) {
             return null;
@@ -228,6 +241,7 @@ final class GenerateSlideImages
                     prompt: $prompt,
                     aspectRatio: $aspectRatio,
                     quality: 'medium',
+                    referenceImages: $referenceImages,
                 );
                 if ($viaChatGpt !== null) {
                     return [
@@ -239,7 +253,7 @@ final class GenerateSlideImages
         }
 
         if ($apiKey !== null) {
-            $viaOpenAi = $this->tryOpenAiImage($apiKey, $prompt, $openAiSize);
+            $viaOpenAi = $this->tryOpenAiImage($apiKey, $prompt, $openAiSize, $referenceImages);
             if ($viaOpenAi !== null) {
                 return [
                     'data_uri' => $viaOpenAi,
@@ -267,11 +281,44 @@ final class GenerateSlideImages
         return null;
     }
 
-    private function tryOpenAiImage(string $apiKey, string $prompt, string $size): ?string
+    /** @param list<string> $referenceImages */
+    private function tryOpenAiImage(string $apiKey, string $prompt, string $size, array $referenceImages = []): ?string
     {
         try {
+            if ($referenceImages !== []) {
+                $pending = Http::withToken($apiKey)->timeout(65);
+                $attached = 0;
+                foreach (array_slice($referenceImages, 0, 2) as $idx => $uri) {
+                    if (preg_match('/^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+\/=]+)$/', trim($uri), $m) !== 1) {
+                        continue;
+                    }
+                    $bytes = base64_decode($m[2], true);
+                    if ($bytes === false || $bytes === '') {
+                        continue;
+                    }
+                    $ext = $m[1] === 'image/jpeg' ? 'jpg' : ($m[1] === 'image/webp' ? 'webp' : 'png');
+                    $pending = $pending->attach('image[]', $bytes, "ref-{$idx}.{$ext}", ['Content-Type' => $m[1]]);
+                    $attached++;
+                }
+
+                if ($attached > 0) {
+                    $editRes = $pending->post('https://api.openai.com/v1/images/edits', [
+                        'model' => 'gpt-image-1',
+                        'prompt' => $prompt,
+                        'size' => $size,
+                        'quality' => 'medium',
+                    ]);
+                    if ($editRes->successful()) {
+                        $b64 = $editRes->json('data.0.b64_json');
+                        if (is_string($b64) && $b64 !== '') {
+                            return 'data:image/png;base64,'.$b64;
+                        }
+                    }
+                }
+            }
+
             $response = Http::withToken($apiKey)
-                ->timeout(35)
+                ->timeout(45)
                 ->post('https://api.openai.com/v1/images/generations', [
                     'model' => 'gpt-image-1',
                     'prompt' => $prompt,

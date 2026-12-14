@@ -181,6 +181,10 @@ final class DesignVibeSkill
         string $aspectRatio = '4:5',
         ?string $brandMarkdown = null,
         ?array $themeOverride = null,
+        ?string $characterDescription = null,
+        bool $hasTemplateReference = false,
+        bool $hasCharacterReference = false,
+        bool $renderTextInImage = false,
     ): string {
         $resolvedVibe = $this->normalizeVibe($vibe);
         $preset = self::PRESETS[$resolvedVibe];
@@ -194,6 +198,10 @@ final class DesignVibeSkill
             aspectRatio: $aspectRatio,
             palette: $palette,
             brandCues: $this->extractBrandCues($brandMarkdown),
+            characterDescription: $characterDescription,
+            hasTemplateReference: $hasTemplateReference,
+            hasCharacterReference: $hasCharacterReference,
+            renderTextInImage: $renderTextInImage,
         );
     }
 
@@ -260,14 +268,36 @@ SVG;
         string $aspectRatio,
         array $palette,
         string $brandCues,
+        ?string $characterDescription = null,
+        bool $hasTemplateReference = false,
+        bool $hasCharacterReference = false,
+        bool $renderTextInImage = false,
     ): string {
+        $globalAvoid = self::GLOBAL_ANTI_SLOP;
+        if ($renderTextInImage) {
+            $globalAvoid = array_values(array_filter(
+                $globalAvoid,
+                static fn (string $rule): bool => ! str_contains($rule, 'embedded text'),
+            ));
+            $globalAvoid[] = 'misspelled words, gibberish letters, extra watermarks, or generic SaaS badges';
+        }
+        if ($hasCharacterReference || ($characterDescription !== null && trim($characterDescription) !== '')) {
+            $globalAvoid = array_values(array_filter(
+                $globalAvoid,
+                static fn (string $rule): bool => ! str_contains($rule, 'generic smiling stock people'),
+            ));
+            $globalAvoid[] = 'uncanny AI plastic skin, generic corporate stock grins, or inconsistent character faces';
+        }
+
         $avoid = array_values(array_unique([
-            ...self::GLOBAL_ANTI_SLOP,
+            ...$globalAvoid,
             ...$preset['preset_avoid'],
         ]));
 
         $segments = [
-            "ART DIRECTION ({$preset['label']}, {$aspectRatio}): Visual metaphor for \"{$concept}\".",
+            "ART DIRECTION ({$preset['label']}, {$aspectRatio}): ".($renderTextInImage
+                ? "Create a finished, agency-grade social slide illustrating and presenting: \"{$concept}\"."
+                : "Visual metaphor for \"{$concept}\"."),
             "FRAMING ({$angle['title']}): {$angle['framing']} {$angle['focal']}",
             "LIGHTING & CAMERA: {$preset['camera_and_light']}",
             "MATERIALITY: {$preset['materiality']}",
@@ -275,12 +305,29 @@ SVG;
             "COLOR PALETTE (3-tone restraint): dominant surface {$palette['surface']}, structural neutral {$palette['ink']}, single restrained accent {$palette['accent']}.",
         ];
 
+        if ($hasTemplateReference) {
+            $segments[] = 'TEMPLATE FIDELITY: Reference image 1 is the exact brand template. Preserve its header logo, brand mark placement, background tint, and clean aesthetic. Do not distort, replace, or cover the brand logo.';
+        }
+
+        $cleanChar = $characterDescription !== null ? $this->sanitizeConcept($characterDescription) : '';
+        if ($hasCharacterReference || $cleanChar !== '') {
+            $charRefCue = $hasCharacterReference
+                ? ($hasTemplateReference ? 'Reference image 2 is the brand character. ' : 'Reference image 1 is the brand character. ')
+                : '';
+            $charTextCue = $cleanChar !== '' ? "Character specification: {$cleanChar}. " : '';
+            $segments[] = "CHARACTER CONSISTENCY: {$charRefCue}{$charTextCue}Keep the exact same character identity, proportions, outfit, and style across slides, posed naturally for this slide's story.";
+        }
+
+        if ($renderTextInImage) {
+            $segments[] = "TYPOGRAPHY & LAYOUT: Render ONLY this exact headline/copy cleanly with crisp Swiss/editorial hierarchy, high legibility, generous margins, and zero typos: \"{$concept}\". Never cover the top brand logo or the character's face.";
+        }
+
         if ($brandCues !== '') {
             $segments[] = "BRAND CONTEXT: {$brandCues}";
         }
 
-        if ($preset['bottom_safe_zone_pct'] >= 15) {
-            $segments[] = 'SAFE ZONE: Keep the bottom 15% of the frame visually calm, unobstructed, and low-contrast for native Story UI.';
+        if ($preset['bottom_safe_zone_pct'] >= 15 || $aspectRatio === '9:16') {
+            $segments[] = 'SAFE ZONE: Keep the top 14% clear for brand header/Story chrome and the bottom 15% visually calm and unobstructed for native Story UI.';
         }
 
         $segments[] = 'STRICTLY AVOID: '.implode('; ', $avoid).'.';
